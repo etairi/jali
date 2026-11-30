@@ -115,44 +115,44 @@ fn reduce_i128_word(x: i128, q: u64) -> u64 {
     } else {
         (m % u128::from(q)) as u64
     };
-    if x < 0 && r != 0 { q - r } else { r }
+    crate::ct::select(x < 0, crate::ct::neg(r, q), r)
 }
 /// The canonical representative of `x` modulo $`q<2^{127}`$.
 #[inline]
 fn reduce_i128_double(x: i128, q: u128) -> u128 {
     let m = x.unsigned_abs();
+    // A division only from q on, which the values of a proof (masks, witnesses and responses,
+    // far below q) never reach. The sign by a mask.
     let r = if m < q { m } else { m % q };
-    if x < 0 && r != 0 { q - r } else { r }
+    crate::ct::select(x < 0, crate::ct::neg(r, q), r)
 }
 /// $`-x\bmod q`$ for a canonical value.
 #[inline(always)]
 fn neg_word(x: u64, q: u64) -> u64 {
-    if x == 0 { 0 } else { q - x }
+    crate::ct::neg(x, q)
 }
 #[inline(always)]
 fn neg_double(x: u128, q: u128) -> u128 {
-    if x == 0 { 0 } else { q - x }
+    crate::ct::neg(x, q)
 }
 /// The absolute value of the centred representative in $`(-q/2,q/2]`$.
 #[inline(always)]
 fn magnitude_double(x: u128, q: u128) -> u128 {
-    if x > q >> 1 { q - x } else { x }
+    crate::ct::magnitude(x, q)
 }
 /// The centred representative, which fits `i128` for $`q<2^{127}`$.
 #[inline(always)]
 fn centred_double(x: u128, q: u128) -> i128 {
-    if x > q >> 1 {
-        -((q - x) as i128)
-    } else {
-        x as i128
-    }
+    let m = crate::ct::magnitude(x, q) as i128;
+    crate::ct::select(x > q >> 1, m.wrapping_neg() as u128, m as u128) as i128
 }
 /// $`\sum_i m_i^2`$ for magnitudes $`m_i<2^{128}`$, exact below $`2^{256}`$ and `U256::MAX`
-/// otherwise.
+/// otherwise. With the feature `constant-time` every square is taken in 256 bits, where the
+/// shortcut for a magnitude below $`2^{64}`$ would branch on it.
 fn sum_squares(magnitudes: impl Iterator<Item = u128>) -> U256 {
     let mut sum = U256::ZERO;
     for m in magnitudes {
-        let square = if m >> 64 == 0 {
+        let square = if !cfg!(feature = "constant-time") && m >> 64 == 0 {
             U256::from_u128(m * m)
         } else {
             let m = U256::from_u128(m);
@@ -280,7 +280,7 @@ impl core::fmt::Debug for Poly {
 impl Zeroize for Poly {
     /// Overwrites every coefficient with zero (one volatile write each, as on drop) and wipes
     /// the copy of [`Poly::coefficients`]: the polynomial becomes the zero polynomial of its
-    /// ring.
+    /// ring. With or without the feature `zeroize`.
     fn zeroize(&mut self) {
         if let Some(mut view) = self.view.take() {
             for x in view.iter_mut() {
@@ -300,7 +300,8 @@ impl Zeroize for Poly {
 }
 impl Drop for Poly {
     fn drop(&mut self) {
-        // The coefficients wipe themselves (`Coeffs`), the 256-bit copy here.
+        // The coefficients wipe themselves (`Coeffs`), the 256-bit copy here (both with the
+        // feature `zeroize`).
         if !crate::wipe::ENABLED {
             return;
         }
@@ -350,7 +351,18 @@ impl Poly {
             return Err(Error::Dimension);
         }
         let reduced = if let Some(q) = ring.word {
-            Coeffs::Word(coeffs.iter().map(|x| reduce_i128_word(*x, q)).collect())
+            if cfg!(feature = "constant-time") {
+                // Every value through `Ring::reduce_i128`'s remainder by the reciprocal, with
+                // no branch on its magnitude or sign.
+                Coeffs::Word(
+                    coeffs
+                        .iter()
+                        .map(|x| int::low_u64(&ring.reduce_i128(*x)))
+                        .collect(),
+                )
+            } else {
+                Coeffs::Word(coeffs.iter().map(|x| reduce_i128_word(*x, q)).collect())
+            }
         } else if let Some(m) = &ring.wide {
             let q = m.modulus();
             Coeffs::Double(coeffs.iter().map(|x| reduce_i128_double(*x, q)).collect())
@@ -825,6 +837,15 @@ impl Poly {
         }
         self.to_ntt().product(&rhs.to_ntt())?.reduce()
     }
+    /// [`Poly::mul`] when a factor may be secret: with the feature `constant-time` the
+    /// transformed product, whatever the factors' shapes, with the same value.
+    pub(crate) fn mul_secret(&self, rhs: &Self) -> Result<Self, Error> {
+        if cfg!(feature = "constant-time") {
+            self.compatible(rhs)?;
+            return self.to_ntt().product(&rhs.to_ntt())?.reduce();
+        }
+        self.mul(rhs)
+    }
     /// The index and value of the only nonzero coefficient: `Some(None)` for the zero
     /// polynomial, `None` when two or more coefficients are nonzero (in variable time).
     pub(crate) fn sole_nonzero(&self) -> Option<Option<(usize, U256)>> {
@@ -901,8 +922,12 @@ impl Poly {
                 let mut sum = U256::ZERO;
                 for x in v {
                     let m = self.ring.magnitude(x);
+                    // With the feature `constant-time` every square is taken in 256 bits, as in
+                    // `sum_squares`: the shortcut for a magnitude below 2^64 would branch on it.
                     let square = match int::to_u128(&m) {
-                        Some(m) if m >> 64 == 0 => U256::from_u128(m * m),
+                        Some(m) if !cfg!(feature = "constant-time") && m >> 64 == 0 => {
+                            U256::from_u128(m * m)
+                        }
                         Some(_) => m.wrapping_mul(&m),
                         None => return U256::MAX,
                     };
@@ -915,23 +940,32 @@ impl Poly {
             }
         }
     }
-    /// Maximum absolute value of a centred coefficient.
+    /// Maximum absolute value of a centred coefficient. With the feature `constant-time` the
+    /// maximum is taken by selections (`ct::max_of`): the prover's checks of its witness and of its
+    /// commitment randomness take it of secret polynomials.
     pub fn norm_infinity(&self) -> U256 {
         match &self.coeffs {
             Coeffs::Word(v) => {
                 let q = u128::from(self.word_modulus());
-                let max = v.iter().map(|x| magnitude_double(u128::from(*x), q)).max();
-                U256::from_u128(max.unwrap_or(0))
+                U256::from_u128(crate::ct::max_of(
+                    v.iter().map(|x| magnitude_double(u128::from(*x), q)),
+                ))
             }
             Coeffs::Double(v) => {
                 let q = self.double_modulus();
-                U256::from_u128(v.iter().map(|x| magnitude_double(*x, q)).max().unwrap_or(0))
+                U256::from_u128(crate::ct::max_of(v.iter().map(|x| magnitude_double(*x, q))))
             }
-            Coeffs::Wide(v) => v
-                .iter()
-                .map(|x| self.ring.magnitude(x))
-                .max()
-                .unwrap_or(U256::ZERO),
+            Coeffs::Wide(v) => {
+                let magnitudes = v.iter().map(|x| self.ring.magnitude(x));
+                if cfg!(feature = "constant-time") {
+                    magnitudes.fold(U256::ZERO, |max, m| {
+                        let above = crypto_bigint::ctutils::CtGt::ct_gt(&m, &max);
+                        crypto_bigint::ctutils::CtSelect::ct_select(&max, &m, above)
+                    })
+                } else {
+                    magnitudes.max().unwrap_or(U256::ZERO)
+                }
+            }
         }
     }
     /// Test equality with zero (in variable time).

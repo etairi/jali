@@ -5,7 +5,7 @@ use super::{
 };
 use crate::Error;
 use crate::wipe::Secret;
-use crypto_bigint::U256;
+use crypto_bigint::{U256, Word};
 use zeroize::Zeroize;
 
 #[cfg(test)]
@@ -46,14 +46,21 @@ impl<S: ByteStream> Sampler<'_, S> {
     }
     /// One sample $`K`$ of a half-Gaussian from its tail table: $`K=\#\{j:V<T_j\}`$ for a
     /// uniform 256-bit $`V`$, 32 bytes little-endian. The entries decrease (a test checks), so
-    /// the count stops at the first entry not above $`V`$ and equals the count over all entries
-    /// that the reference sampler of the tests takes. The early stop makes the time depend on
-    /// $`K`$. For $`t\ge1`$, as in every shipped parameter set, the Bernoulli test's work
-    /// depends on $`K`$ too, so counting every entry would not make the time independent of the
-    /// sample: the sampler runs in variable time, as `docs/security.md` states.
+    /// the entries above $`V`$ are the first $`K`$. With the feature `constant-time` every
+    /// entry is compared in constant time. Without it the count stops at the first entry not
+    /// above $`V`$, with the same result, in a time that depends on $`K`$.
     fn draw(&mut self, table: &[U256]) -> Result<i128, Error> {
         self.stream.fill(&mut self.value)?;
         let value = U256::from_le_slice(&self.value);
+        if cfg!(feature = "constant-time") {
+            // Four counts, so that the comparisons do not wait for each other.
+            let words = core::hint::black_box(*value.as_words());
+            let mut counts: [Word; 4] = [0; 4];
+            for (i, entry) in table.iter().enumerate() {
+                counts[i % 4] += below(&words, entry.as_words());
+            }
+            return Ok(i128::from(counts.iter().sum::<Word>() as u32));
+        }
         // The entries are public: a comparison from the top limb, which nearly always decides.
         Ok(table
             .iter()
@@ -67,17 +74,21 @@ impl<S: ByteStream> Sampler<'_, S> {
         for _ in 0..4096 {
             let b = self.bit()?;
             let k = self.draw(&HALF_1_55)?;
-            if b == 0 {
-                return Ok(-k);
-            }
-            if k != 0 {
-                return Ok(k);
+            // The sign by a mask. Drawing again reveals only the rejected pair (1, 0), and the
+            // test is of one opaque value: split into a test of b and one of k, it would branch
+            // on the sign (as the compiler did).
+            let signed = select(b, k, -k);
+            let again = core::hint::black_box(b & i128::from(k == 0));
+            if again == 0 {
+                return Ok(signed);
             }
         }
         Err(Error::Randomness)
     }
     /// $`t\ge1`$: $`k`$ with $`\Pr[k]\propto\rho_{3.1}(k-u/2^{t-1})`$, from the bimodal
-    /// proposal on the half-Gaussian of width 3.1 and the 192-bit Bernoulli test (`bernoulli`).
+    /// proposal on the half-Gaussian of width 3.1 and the 192-bit Bernoulli test (`bernoulli`),
+    /// decided by [`bernoulli::decide_ct`] with the feature `constant-time` and by
+    /// [`bernoulli::decide`] without it.
     fn base(&mut self, u: u128, t: u32) -> Result<i128, Error> {
         // t = 0 goes to `narrow`; here the scale 2^(t-1) is an integer.
         debug_assert!(t >= 1, "base takes t >= 1");
@@ -89,14 +100,23 @@ impl<S: ByteStream> Sampler<'_, S> {
         for _ in 0..4096 {
             let b = self.bit()?;
             let k = self.draw(&HALF_3_1)?;
-            let k = if b == 1 { k + 1 } else { -k };
-            let a = (k * scale - u as i128).unsigned_abs();
-            let v = ((k - b) * scale).unsigned_abs();
+            let k = select(b, k + 1, -k);
+            let a = abs(k * scale - u as i128);
+            let v = abs((k - b) * scale);
             self.stream.fill(&mut self.uniform[..24])?;
-            // Bytes 16 to 23 are the top word of the 192-bit uniform value. The decision from
-            // the cutoff's enclosure equals the exact test's (`bernoulli`).
-            let high = u64::from_le_bytes(self.uniform[16..24].try_into().expect("eight bytes"));
-            let accept = match bernoulli::decide(a, v, t, high) {
+            // The decision from the cutoff's enclosure equals the exact test's (`bernoulli`).
+            // Bytes 8 to 23 are the top 128 bits of the 192-bit uniform value, bytes 16 to 23
+            // its top word.
+            let decision = if cfg!(feature = "constant-time") {
+                let top =
+                    u128::from_le_bytes(self.uniform[8..24].try_into().expect("sixteen bytes"));
+                bernoulli::decide_ct(a, v, t, top)
+            } else {
+                let high =
+                    u64::from_le_bytes(self.uniform[16..24].try_into().expect("eight bytes"));
+                bernoulli::decide(a, v, t, high)
+            };
+            let accept = match decision {
                 Some(accept) => accept,
                 None => {
                     #[cfg(test)]
@@ -111,6 +131,33 @@ impl<S: ByteStream> Sampler<'_, S> {
         Err(Error::Randomness)
     }
 }
+/// 1 if $`x<y`$ and 0 otherwise, for little-endian words: the borrow of $`x-y`$, word by
+/// word, without a branch.
+#[inline(always)]
+fn below(x: &[Word], y: &[Word]) -> Word {
+    let mut borrow: Word = 0;
+    for (x, y) in x.iter().zip(y) {
+        let (difference, first) = x.overflowing_sub(*y);
+        let (_, second) = difference.overflowing_sub(borrow);
+        borrow = Word::from(first | second);
+    }
+    borrow
+}
+
+/// `yes` for the bit `b = 1` and `no` for `b = 0`, by a mask.
+#[inline(always)]
+fn select(b: i128, yes: i128, no: i128) -> i128 {
+    let mask = core::hint::black_box(-b);
+    no ^ (mask & (yes ^ no))
+}
+
+/// $`|x|`$ by a mask.
+#[inline(always)]
+fn abs(x: i128) -> u128 {
+    let mask = (x >> 127) as u128;
+    ((x as u128) ^ mask).wrapping_sub(mask)
+}
+
 /// The cutoff $`\lfloor2^{192}e^{-x}\rfloor`$ (up to the error `reject::exp_negative`
 /// documents) with $`x=(a^2-v^2)/(2\sigma^2)`$ and $`\sigma^2=n/d`$, computed as
 /// $`\exp(-(a^2-v^2)d/(2n))`$.
@@ -155,9 +202,18 @@ impl<S> Drop for Sampler<'_, S> {
 ///
 /// The sign cache belongs to this call; no process-global state or per-coefficient reseeding.
 /// Acceptance uses exact rational exponents and integer arithmetic on every platform: nearly
-/// every test is decided from the top 64 bits of the uniform value and an integer enclosure of
+/// every test is decided from the top bits of the uniform value and an integer enclosure of
 /// the cutoff, with the same result as the exact comparison (`bernoulli`), and the remaining
 /// ones by that comparison. The outputs and the bytes read are those of the exact test.
+///
+/// **Timing.** With the feature `constant-time` the time of a candidate does not depend on it:
+/// the table scans compare every entry, the sign and the absolute values go through masks, and
+/// the Bernoulli test runs a fixed sequence of operations on the top 128 bits of the uniform
+/// value, with an exact test that runs with probability below $`2^{-109}`$ per candidate
+/// (`bernoulli`, "In constant time"). What the time shows is the number of candidates, which
+/// does not depend on the output, as in any rejection sampler. Without the feature the scans
+/// stop at the first entry below the table value and the Bernoulli test's work depends on the
+/// candidate, with the same outputs.
 pub fn gaussian(
     stream: &mut impl ByteStream,
     log_sigma: u32,

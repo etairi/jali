@@ -45,14 +45,14 @@ pub(crate) fn shoup(w: u64, p: u64) -> u64 {
 pub(crate) fn shoup_mul(x: u64, w: u64, w_shoup: u64, p: u64) -> u64 {
     let k = ((u128::from(x) * u128::from(w_shoup)) >> 64) as u64;
     let r = x.wrapping_mul(w).wrapping_sub(k.wrapping_mul(p));
-    if r >= p { r - p } else { r }
+    crate::ct::csub(r, p)
 }
 
 /// $`v\bmod p`$ for $`v<4p`$, by two conditional subtractions.
 #[inline(always)]
 fn reduce_four_p(v: u64, p: u64) -> u64 {
-    let v = if v >= 2 * p { v - 2 * p } else { v };
-    if v >= p { v - p } else { v }
+    let v = crate::ct::csub(v, 2 * p);
+    crate::ct::csub(v, p)
 }
 
 /// [`shoup_mul`] without its final subtraction: a value in $`[0,2p)`$ congruent to $`xw`$, for
@@ -67,13 +67,13 @@ pub(crate) fn shoup_lazy(x: u64, w: u64, w_shoup: u64, p: u64) -> u64 {
 #[inline(always)]
 pub(crate) fn add_mod(a: u64, b: u64, p: u64) -> u64 {
     let s = a + b;
-    if s >= p { s - p } else { s }
+    crate::ct::csub(s, p)
 }
 
 /// $`(a-b)\bmod p`$ for $`a,b<p`$.
 #[inline(always)]
 pub(crate) fn sub_mod(a: u64, b: u64, p: u64) -> u64 {
-    if a >= b { a - b } else { a + (p - b) }
+    crate::ct::sub_mod(a, b, p)
 }
 
 /// A validated negacyclic transform plan. Values are in standard residue form.
@@ -417,9 +417,9 @@ impl NttPlan {
             let t1 = shoup_lazy(*x3, z, z_shoup, p);
             let (y0, y2) = (u0 + t0, u0 + two_p - t0);
             let (y1, y3) = (u1 + t1, u1 + two_p - t1);
-            let v0 = if y0 >= two_p { y0 - two_p } else { y0 };
+            let v0 = crate::ct::csub(y0, two_p);
             let s0 = shoup_lazy(y1, w0, w0_shoup, p);
-            let v2 = if y2 >= two_p { y2 - two_p } else { y2 };
+            let v2 = crate::ct::csub(y2, two_p);
             let s2 = shoup_lazy(y3, w1, w1_shoup, p);
             if LAST {
                 *x0 = reduce_four_p(v0 + s0, p);
@@ -448,15 +448,15 @@ impl NttPlan {
             let (b1, rest) = rest.split_at_mut(l);
             let (b2, b3) = rest.split_at_mut(l);
             for (((x0, x1), x2), x3) in b0.iter_mut().zip(b1).zip(b2).zip(b3) {
-                let u0 = if *x0 >= two_p { *x0 - two_p } else { *x0 };
+                let u0 = crate::ct::csub(*x0, two_p);
                 let t0 = shoup_lazy(*x2, w, w_shoup, p);
-                let u1 = if *x1 >= two_p { *x1 - two_p } else { *x1 };
+                let u1 = crate::ct::csub(*x1, two_p);
                 let t1 = shoup_lazy(*x3, w, w_shoup, p);
                 let (y0, y2) = (u0 + t0, u0 + two_p - t0);
                 let (y1, y3) = (u1 + t1, u1 + two_p - t1);
-                let v0 = if y0 >= two_p { y0 - two_p } else { y0 };
+                let v0 = crate::ct::csub(y0, two_p);
                 let s0 = shoup_lazy(y1, w0, w0_shoup, p);
-                let v2 = if y2 >= two_p { y2 - two_p } else { y2 };
+                let v2 = crate::ct::csub(y2, two_p);
                 let s2 = shoup_lazy(y3, w1, w1_shoup, p);
                 if LAST {
                     *x0 = reduce_four_p(v0 + s0, p);
@@ -495,7 +495,7 @@ impl NttPlan {
                 k += 1;
                 let (low, high) = block.split_at_mut(len);
                 for (x, y) in low.iter_mut().zip(high.iter_mut()) {
-                    let u = if *x >= two_p { *x - two_p } else { *x };
+                    let u = crate::ct::csub(*x, two_p);
                     let t = shoup_lazy(*y, w, w_shoup, p);
                     *x = u + t;
                     *y = u + two_p - t;
@@ -551,15 +551,15 @@ impl NttPlan {
                 let (b2, b3) = rest.split_at_mut(len);
                 for (((x0, x1), x2), x3) in b0.iter_mut().zip(b1).zip(b2).zip(b3) {
                     let s0 = *x0 + *x1;
-                    let y0 = if s0 >= two_p { s0 - two_p } else { s0 };
+                    let y0 = crate::ct::csub(s0, two_p);
                     let y1 = shoup_lazy(*x0 + two_p - *x1, w0, w0_shoup, p);
                     let s2 = *x2 + *x3;
-                    let y2 = if s2 >= two_p { s2 - two_p } else { s2 };
+                    let y2 = crate::ct::csub(s2, two_p);
                     let y3 = shoup_lazy(*x2 + two_p - *x3, w1, w1_shoup, p);
                     let t0 = y0 + y2;
                     let t1 = y1 + y3;
-                    *x0 = if t0 >= two_p { t0 - two_p } else { t0 };
-                    *x1 = if t1 >= two_p { t1 - two_p } else { t1 };
+                    *x0 = crate::ct::csub(t0, two_p);
+                    *x1 = crate::ct::csub(t1, two_p);
                     *x2 = shoup_lazy(y0 + two_p - y2, w, w_shoup, p);
                     *x3 = shoup_lazy(y1 + two_p - y3, w, w_shoup, p);
                 }
@@ -590,10 +590,10 @@ impl NttPlan {
         let (b2, b3) = rest.split_at_mut(l);
         for (((x0, x1), x2), x3) in b0.iter_mut().zip(b1).zip(b2).zip(b3) {
             let s0 = *x0 + *x1;
-            let y0 = if s0 >= two_p { s0 - two_p } else { s0 };
+            let y0 = crate::ct::csub(s0, two_p);
             let y1 = shoup_lazy(*x0 + two_p - *x1, w0, w0_shoup, p);
             let s2 = *x2 + *x3;
-            let y2 = if s2 >= two_p { s2 - two_p } else { s2 };
+            let y2 = crate::ct::csub(s2, two_p);
             let y3 = shoup_lazy(*x2 + two_p - *x3, w1, w1_shoup, p);
             *x0 = shoup_mul(y0 + y2, c, c_shoup, p);
             *x2 = shoup_mul(y0 + two_p - y2, z, z_shoup, p);
@@ -616,7 +616,7 @@ impl NttPlan {
                 for (x, y) in low.iter_mut().zip(high.iter_mut()) {
                     let (u, v) = (*x, *y);
                     let s = u + v;
-                    *x = if s >= two_p { s - two_p } else { s };
+                    *x = crate::ct::csub(s, two_p);
                     *y = shoup_lazy(u + two_p - v, w, w_shoup, p);
                 }
             }
@@ -646,7 +646,7 @@ impl NttPlan {
         let t = u128::from(a) * u128::from(b);
         let m = (t as u64).wrapping_mul(self.neg_inv);
         let u = ((t + u128::from(m) * u128::from(self.p)) >> 64) as u64;
-        if u >= self.p { u - self.p } else { u }
+        crate::ct::csub(u, self.p)
     }
     /// $`x\bmod p`$ in $`[0,p)`$ for any $`x<2^{128}`$, by Barrett's method: with
     /// $`\mu=\lfloor(2^{128}-1)/p\rfloor`$ the quotient estimate $`\lfloor x\mu/2^{128}\rfloor`$ is
@@ -656,14 +656,8 @@ impl NttPlan {
     pub(crate) fn reduce_wide(&self, x: u128) -> u64 {
         let p = u128::from(self.p);
         let estimate = super::mod128::mul_wide(x, self.barrett).1;
-        let mut r = x.wrapping_sub(estimate.wrapping_mul(p));
-        if r >= p {
-            r -= p;
-        }
-        if r >= p {
-            r -= p;
-        }
-        r as u64
+        let r = x.wrapping_sub(estimate.wrapping_mul(p));
+        crate::ct::csub(crate::ct::csub(r, p), p) as u64
     }
 }
 

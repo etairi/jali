@@ -16,8 +16,13 @@ and Seiler), a succinct proof system for dot-product constraints, which is not z
 Jali is research code, version 0.2.
 
 - **Not audited.** No independent review of the code or of its parameters has taken place.
-- **No constant-time guarantee.** Arithmetic, sampling and rejection run in variable time, so
-  timing may depend on secret values.
+- **Constant time on secrets, as far as checked, with the feature `constant-time`, which is off
+  by default** ([constant time](#constant-time)). With it the prover's work on the witness and
+  the masks takes no branch and no memory access that depends on them: the Gaussian sampler,
+  the rejection tests, the products with secret polynomials, the modular arithmetic and the
+  witness mapping, and the provers run with Arm's DIT set. The decoding, the verifier and the
+  statement compiler see public data and run in variable time, and parts of the crate were not
+  audited line by line (`docs/security.md`).
 - **Unstable formats.** The API, the proof encoding and the transcripts may change between
   versions. Proofs are not interoperable with other implementations.
 - **Standard transcripts.** Since 0.2 every proof follows the CFRG draft
@@ -185,6 +190,22 @@ describe the construction and the [security
 notes](https://github.com/etairi/jali/blob/main/docs/security.md#straight-line-extraction) its
 guarantee and status.
 
+## Constant time
+
+The feature `constant-time` is off by default, because it costs time: on an Apple M4 it makes
+proofs 20 % to 46 % slower (the plain and the extractable proof of the example `extractable` and
+the example `possession`, Arm's DIT included). Turn it on wherever someone who must not learn
+the witness may measure how long the prover takes, as on a user's device or on a machine shared
+with others:
+
+```toml
+jali = { version = "0.4", features = ["constant-time"] }
+```
+
+Without it the proofs are the same and the prover's time depends on the witness. The measures
+and how they were checked are in the [security
+notes](https://github.com/etairi/jali/blob/main/docs/security.md).
+
 ## Features
 
 | Feature | Purpose |
@@ -192,9 +213,11 @@ guarantee and status.
 | `serde` | Parameter sets from JSON (`TboxParams::from_json`) and export of statement requirements. Proofs always use the binary codec. |
 | `parallel` | Rayon parallelism inside proving and verifying. Outputs do not depend on the number of threads. |
 | `test-utils` | Capture and replay of sampler randomness, for tests only. |
+| `constant-time` | Off by default ([constant time](#constant-time)). The measures against timing side channels that cost time: the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from 128 bits of the uniform value in a fixed sequence of operations, the rejection tests compute their exponential in a fixed number of steps, products with secret polynomials take one path whatever their shape, the witness mapping chooses its path from public bounds, and the arithmetic's conditional subtractions are conditional moves on x86 and reductions use a reciprocal instead of a division. The provers and their parallel tasks run with Arm's DIT set, through side-channel-toolkit. Without it these run in variable time, with the same proofs. About twice the sampler's time, and 20 % to 46 % of a proof on an Apple M4 (`docs/security.md`). |
+| `zeroize` | On by default. The wiping of secrets that happens by itself: on drop (coefficients, residues and transforms, sponge and PRG states, sampler buffers, the AES key schedule through the `zeroize` features of `aes` and `ctr`) and of the scratch buffers of an operation. Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe either way. Without it proving is faster and leaves secrets in freed memory. |
 | `simd` | On by default. Kernels for x86-64 chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset: with AVX-512F and AVX-512DQ the NTT, the residues, lazy sums and CRT of the RNS products and LaBRADOR's ring arithmetic, with AVX-512 IFMA the transforms, products and CRT of every LaBRADOR ring and of the LNP22 rings that need no more primes below $`2^{51}`$ than primes of 62 bits (at most four), with AVX-512BW, VL and VBMI LaBRADOR's projection and its column sums, with BMI1 and BMI2 the Keccak permutation. They return the scalar code's outputs, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. |
 
-`simd` is the only default feature.
+`simd` and `zeroize` are the default features. None of the features changes a proof.
 
 ## Supported parameters and limits
 

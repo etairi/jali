@@ -97,3 +97,57 @@ fn decide_takes_exactly_the_decisions_the_proof_covers() {
         }
     }
 }
+
+/// The constants of the constant-time enclosure and its 128-bit product, against big
+/// integers.
+#[test]
+fn the_constant_time_constants_and_products_are_exact() {
+    use super::{K128_HIGH, K128_LOW, RECIPROCALS, mul_wide};
+    let two128 = BigUint::from(1u8) << 128;
+    assert_eq!(
+        BigUint::from(K128_LOW),
+        (BigUint::from(200u8) << 128) / 961u32
+    );
+    assert_eq!(K128_HIGH, K128_LOW + 1);
+    // 961 does not divide 200 2^128, so K128_LOW < 200 2^128 / 961 < K128_HIGH.
+    assert_ne!((BigUint::from(200u8) << 128) % 961u32, BigUint::from(0u8));
+    for (k, r) in RECIPROCALS.iter().enumerate().skip(2) {
+        assert_eq!(BigUint::from(*r), &two128 / (k * (k - 1)), "k {k}");
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let edges = [
+        0,
+        1,
+        u128::from(u64::MAX),
+        1 << 64,
+        u128::MAX,
+        u128::MAX - 1,
+        1 << 127,
+    ];
+    let mut cases: Vec<(u128, u128)> = Vec::new();
+    for x in edges {
+        for y in edges {
+            cases.push((x, y));
+        }
+    }
+    for _ in 0..10_000 {
+        let x = u128::from(next()) << 64 | u128::from(next());
+        let y = u128::from(next()) << 64 | u128::from(next());
+        cases.push((x, y >> (next() % 128)));
+    }
+    for (x, y) in cases {
+        let (low, high) = mul_wide(x, y);
+        let product = BigUint::from(x) * BigUint::from(y);
+        assert_eq!(
+            BigUint::from(low) + (BigUint::from(high) << 128),
+            product,
+            "{x} {y}"
+        );
+    }
+}

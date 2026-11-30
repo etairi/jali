@@ -54,7 +54,9 @@ impl AffineBlock {
         }
         Ok(())
     }
-    /// Evaluate on ring-checked witness vectors.
+    /// Evaluate on ring-checked witness vectors. The witness is secret: with the feature
+    /// `constant-time` its entries are not classified (`PolyMat::mul_secret`), with the same
+    /// value.
     pub fn evaluate(&self, s1: &PolyVec, m: &PolyVec) -> Result<PolyVec, Error> {
         self.check(s1.ring(), s1.len(), m.len(), self.rows)?;
         if m.ring() != s1.ring() {
@@ -65,10 +67,10 @@ impl AffineBlock {
             .clone()
             .unwrap_or_else(|| PolyVec::zero(s1.ring().clone(), self.rows));
         if let Some(matrix) = &self.s {
-            out = crate::abdlop::add(&out, &matrix.mul(s1)?)?;
+            out = crate::abdlop::add(&out, &matrix.mul_secret(s1)?)?;
         }
         if let Some(matrix) = &self.m {
-            out = crate::abdlop::add(&out, &matrix.mul(m)?)?;
+            out = crate::abdlop::add(&out, &matrix.mul_secret(m)?)?;
         }
         Ok(out)
     }
@@ -400,6 +402,7 @@ impl Prover {
         self.prove_seeded(context, &seed)
     }
     fn prove_seeded(&self, context: &[u8], seed: &Secret<[u8; 32]>) -> Result<tbox::Proof, Error> {
+        let _dit = crate::ct::dit();
         let (s1, m) = self.witness.as_ref().ok_or(Error::Witness)?;
         tbox::prove_seeded(&self.scheme, &self.statement, s1, m, context, seed)
     }
@@ -458,6 +461,7 @@ impl Prover {
         context: &[u8],
         seed: &Secret<[u8; 32]>,
     ) -> Result<tbox::ExtractableProof, Error> {
+        let _dit = crate::ct::dit();
         let (s1, m) = self.witness.as_ref().ok_or(Error::Witness)?;
         tbox::prove_extractable_seeded(
             &self.scheme,

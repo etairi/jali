@@ -34,6 +34,13 @@ fn add_carry(acc: &mut (u128, u64), x: u128) {
     acc.1 += u64::from(carry);
 }
 
+/// [`reduce_carried`] by the ring's reciprocal, without a division instruction: the sums come
+/// from witnesses (the feature `constant-time`).
+fn reduce_carried_ct((s, c): (u128, u64), divisor: &super::int::Divisor64) -> u64 {
+    use crypto_bigint::U192;
+    let value = U192::from_u128(s).wrapping_add(&U192::from_u64(c).shl_vartime(128));
+    divisor.rem(&value)
+}
 /// $`(c2^{128}+s)\bmod q`$ for a 64-bit modulus. Both terms are reduced first, so their sum is
 /// below $`2q<2^{65}`$ and is reduced in 128 bits.
 fn reduce_carried((s, c): (u128, u64), q: u64) -> u64 {
@@ -128,8 +135,14 @@ impl<'a> ConstantSum<'a> {
                 positive,
                 negative,
             } => {
-                let (p, n) = (reduce_carried(positive, q), reduce_carried(negative, q));
-                U256::from_u64(if p >= n { p - n } else { p + (q - n) })
+                let (p, n) = match (&self.ring.small, cfg!(feature = "constant-time")) {
+                    (Some(divisor), true) => (
+                        reduce_carried_ct(positive, divisor),
+                        reduce_carried_ct(negative, divisor),
+                    ),
+                    _ => (reduce_carried(positive, q), reduce_carried(negative, q)),
+                };
+                U256::from_u64(crate::ct::sub_mod(p, n, q))
             }
             State::Wide { sum, .. } => U256::from_u128(sum),
             State::General { sum } => sum,

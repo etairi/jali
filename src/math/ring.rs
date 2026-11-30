@@ -108,12 +108,7 @@ impl Garner {
             let (w, w_shoup) = self.inverses[i];
             digits[i] = shoup_mul(sub_mod(residues[i].as_ref()[j], sum, *p), w, w_shoup, *p);
         }
-        for (v, h) in digits[..self.primes.len()].iter().zip(&self.half).rev() {
-            if v != h {
-                return v > h;
-            }
-        }
-        false
+        crate::ct::digits_above(&digits[..self.primes.len()], &self.half)
     }
 }
 
@@ -151,12 +146,8 @@ impl<const K: usize> FixedGarner<K> {
             let (w, w_shoup) = self.inverses[i];
             digits[i] = shoup_mul(sub_mod(residues[i][j], sum, p), w, w_shoup, p);
         }
-        for i in (0..K).rev() {
-            if digits[i] != self.half[i] {
-                return (digits, digits[i] > self.half[i]);
-            }
-        }
-        (digits, false)
+        let negative = crate::ct::digits_above(&digits, &self.half);
+        (digits, negative)
     }
 }
 /// The residues of every coefficient, prime by prime, as `K` slices of one length.
@@ -175,7 +166,7 @@ fn shoup_mul128_word(v: u64, w: u128, w_shoup: u128, q: u128) -> u128 {
     // The top 128 bits of v w_shoup; no overflow, as high <= (2^64 - 1)^2.
     let k = (high + (low >> 64)) >> 64;
     let r = v.wrapping_mul(w).wrapping_sub(k.wrapping_mul(q));
-    if r >= q { r - q } else { r }
+    crate::ct::csub(r, q)
 }
 
 /// The CRT for moduli $`q<2^{63}`$: [`Garner`]'s digits, then
@@ -259,11 +250,7 @@ impl SmallCrt {
             for (v, (w, w_shoup)) in digits.iter().zip(&prefixes) {
                 x = add_mod(x, shoup_mul(*v, *w, *w_shoup, q), q);
             }
-            *out = if negative {
-                sub_mod(x, self.product_q, q)
-            } else {
-                x
-            };
+            *out = crate::ct::select(negative, sub_mod(x, self.product_q, q), x);
         }
     }
     /// The canonical representative modulo $`q`$ of the centred integer whose residues modulo
@@ -276,11 +263,7 @@ impl SmallCrt {
         for (v, (w, w_shoup)) in digits.iter().zip(&self.prefixes_q) {
             x = add_mod(x, shoup_mul(*v, *w, *w_shoup, self.q), self.q);
         }
-        if negative {
-            sub_mod(x, self.product_q, self.q)
-        } else {
-            x
-        }
+        crate::ct::select(negative, sub_mod(x, self.product_q, self.q), x)
     }
 }
 
@@ -387,11 +370,7 @@ impl WideCrt {
                 for (v, (m, m_shoup)) in digits.iter().zip(&prefixes) {
                     x = add_mod128(x, shoup_mul128_word(*v, *m, *m_shoup, q), q);
                 }
-                if negative {
-                    sub_mod128(x, tail.product_q, q)
-                } else {
-                    x
-                }
+                crate::ct::select(negative, sub_mod128(x, tail.product_q, q), x)
             })
             .collect()
     }
@@ -414,11 +393,11 @@ impl WideCrt {
             for (v, (m, m_shoup)) in digits.iter().zip(&tail.prefixes_q) {
                 x = add_mod128(x, shoup_mul128(u128::from(*v), *m, *m_shoup, q), q);
             }
-            return U256::from_u128(if negative {
-                sub_mod128(x, tail.product_q, q)
-            } else {
-                x
-            });
+            return U256::from_u128(crate::ct::select(
+                negative,
+                sub_mod128(x, tail.product_q, q),
+                x,
+            ));
         }
         let mut sum = U384::ZERO;
         for (v, m) in digits.iter().zip(&self.prefixes_q) {
@@ -427,15 +406,16 @@ impl WideCrt {
                     .wrapping_mul(&U64::from_u64(*v)),
             );
         }
+        // `rem_vartime` is variable time in the divisor only, which is public.
         let r = match small {
             Some(divisor) => U256::from_u64(divisor.rem(&sum)),
             None => sum.rem_vartime(q),
         };
-        if negative {
-            r.sub_mod(&self.product_q, q)
-        } else {
-            r
-        }
+        crypto_bigint::ctutils::CtSelect::ct_select(
+            &r,
+            &r.sub_mod(&self.product_q, q),
+            crypto_bigint::ctutils::Choice::from_u8_lsb(u8::from(negative)),
+        )
     }
 }
 
@@ -703,8 +683,14 @@ impl Ring {
     }
     /// The canonical representative of an integer.
     pub(crate) fn reduce_i128(&self, x: i128) -> U256 {
-        if let Some(q) = &self.small {
-            let q = q.value();
+        if let Some(divisor) = &self.small {
+            let q = divisor.value();
+            if cfg!(feature = "constant-time") {
+                // The remainder of the magnitude by the reciprocal, and the sign by a mask: no
+                // division instruction and no branch on x.
+                let r = divisor.rem(&crypto_bigint::U128::from_u128(x.unsigned_abs()));
+                return U256::from_u64(crate::ct::select(x < 0, crate::ct::neg(r, q), r));
+            }
             // When both fit i64 the remainder is one hardware division, not a 128-bit one in
             // software. Both give the value in [0, q).
             if let (Ok(x), Ok(m)) = (i64::try_from(x), i64::try_from(q)) {
@@ -714,12 +700,15 @@ impl Ring {
         }
         let magnitude = U256::from_u128(x.unsigned_abs());
         let r = self.reduce(&magnitude);
-        if x < 0 { self.neg(&r) } else { r }
+        let negative = crypto_bigint::ctutils::Choice::from_u8_lsb(u8::from(x < 0));
+        crypto_bigint::ctutils::CtSelect::ct_select(&r, &self.neg(&r), negative)
     }
-    /// $`x\bmod q`$ for any 256-bit value.
+    /// $`x\bmod q`$ for any 256-bit value. With the feature `constant-time` every value takes
+    /// the remainder, whose time depends on the divisor only (the public modulus, crypto-bigint's
+    /// `rem_vartime`): the shortcut for a value below $`q`$ would branch on it.
     #[inline]
     pub(crate) fn reduce(&self, x: &U256) -> U256 {
-        if x.cmp_vartime(&self.q).is_lt() {
+        if !cfg!(feature = "constant-time") && x.cmp_vartime(&self.q).is_lt() {
             *x
         } else {
             x.rem_vartime(&self.nonzero)
@@ -729,11 +718,7 @@ impl Ring {
     pub(crate) fn reduce_i256(&self, x: &I256) -> U256 {
         let (magnitude, negative) = x.abs_sign();
         let r = self.reduce(&magnitude);
-        if bool::from(negative) {
-            self.neg(&r)
-        } else {
-            r
-        }
+        crypto_bigint::ctutils::CtSelect::ct_select(&r, &self.neg(&r), negative)
     }
     // Canonical inputs. Below 2^128 native arithmetic suffices; the sum can carry out of u128.
     #[inline]
@@ -744,11 +729,7 @@ impl Ring {
         match self.narrow {
             Some(q) => {
                 let (s, carry) = int::low_u128(a).overflowing_add(int::low_u128(b));
-                U256::from_u128(if carry || s >= q {
-                    s.wrapping_sub(q)
-                } else {
-                    s
-                })
+                U256::from_u128(crate::ct::select(carry | (s >= q), s.wrapping_sub(q), s))
             }
             None => a.add_mod(b, &self.nonzero),
         }
@@ -761,7 +742,7 @@ impl Ring {
         match self.narrow {
             Some(q) => {
                 let (d, borrow) = int::low_u128(a).overflowing_sub(int::low_u128(b));
-                U256::from_u128(if borrow { d.wrapping_add(q) } else { d })
+                U256::from_u128(crate::ct::select(borrow, d.wrapping_add(q), d))
             }
             None => a.sub_mod(b, &self.nonzero),
         }
@@ -769,14 +750,10 @@ impl Ring {
     #[inline]
     pub(crate) fn neg(&self, a: &U256) -> U256 {
         if let Some(q) = self.word {
-            let a = int::low_u64(a);
-            return U256::from_u64(if a == 0 { 0 } else { q - a });
+            return U256::from_u64(crate::ct::neg(int::low_u64(a), q));
         }
         match self.narrow {
-            Some(q) => {
-                let a = int::low_u128(a);
-                U256::from_u128(if a == 0 { 0 } else { q - a })
-            }
+            Some(q) => U256::from_u128(crate::ct::neg(int::low_u128(a), q)),
             None => a.neg_mod(&self.nonzero),
         }
     }
@@ -785,6 +762,10 @@ impl Ring {
         // Below 2^64 the native remainder is faster than a one-limb reciprocal.
         if let Some(q) = &self.small {
             let product = u128::from(int::low_u64(a)) * u128::from(int::low_u64(b));
+            if cfg!(feature = "constant-time") {
+                // The remainder by the reciprocal, not by a division instruction.
+                return U256::from_u64(q.rem(&crypto_bigint::U128::from_u128(product)));
+            }
             return U256::from_u64((product % u128::from(q.value())) as u64);
         }
         if let Some(m) = &self.wide {
@@ -797,25 +778,17 @@ impl Ring {
     pub(crate) fn is_negative(&self, x: &U256) -> bool {
         match self.narrow {
             Some(q) => int::low_u128(x) > q >> 1,
-            None => x.cmp_vartime(&self.half).is_gt(),
+            None => crypto_bigint::ctutils::CtGt::ct_gt(x, &self.half).to_bool(),
         }
     }
     /// Absolute value of the centred representative.
     #[inline]
     pub(crate) fn magnitude(&self, x: &U256) -> U256 {
         if let Some(q) = self.narrow {
-            let v = int::low_u128(x);
-            return if v > q >> 1 {
-                U256::from_u128(q - v)
-            } else {
-                *x
-            };
+            return U256::from_u128(crate::ct::magnitude(int::low_u128(x), q));
         }
-        if self.is_negative(x) {
-            self.q.wrapping_sub(x)
-        } else {
-            *x
-        }
+        let negative = crypto_bigint::ctutils::CtGt::ct_gt(x, &self.half);
+        crypto_bigint::ctutils::CtSelect::ct_select(x, &self.q.wrapping_sub(x), negative)
     }
     /// The centred representative, if it fits `i128`.
     #[inline]
@@ -823,27 +796,27 @@ impl Ring {
         if let Some(q) = self.narrow {
             // Both magnitudes are at most q/2 < 2^127, so both conversions succeed.
             let v = int::low_u128(x);
-            return if v > q >> 1 {
-                0i128.checked_sub_unsigned(q - v)
-            } else {
-                i128::try_from(v).ok()
-            };
+            let magnitude = crate::ct::magnitude(v, q) as i128;
+            let negative = v > q >> 1;
+            return Some(crate::ct::select(
+                negative,
+                magnitude.wrapping_neg() as u128,
+                magnitude as u128,
+            ) as i128);
         }
         let magnitude = int::to_u128(&self.magnitude(x))?;
-        if self.is_negative(x) {
-            0i128.checked_sub_unsigned(magnitude)
-        } else {
-            i128::try_from(magnitude).ok()
-        }
+        // The sign by a selection, and a test of whether the value fits, which the values of a
+        // proof, far below 2^127, always do.
+        let negative = self.is_negative(x);
+        let fits = magnitude <= i128::MAX as u128 + u128::from(negative);
+        let value = crate::ct::select(negative, magnitude.wrapping_neg(), magnitude) as i128;
+        fits.then_some(value)
     }
     /// The centred representative. Every one fits, since $`q/2<2^{255}`$.
     pub(crate) fn centred_i256(&self, x: &U256) -> I256 {
         let magnitude = *self.magnitude(x).as_int();
-        if self.is_negative(x) {
-            magnitude.wrapping_neg()
-        } else {
-            magnitude
-        }
+        let negative = crypto_bigint::ctutils::Choice::from_u8_lsb(u8::from(self.is_negative(x)));
+        crypto_bigint::ctutils::CtSelect::ct_select(&magnitude, &magnitude.wrapping_neg(), negative)
     }
     /// $`x\bmod p_i`$ for a canonical value, reading only the words that $`q`$ can occupy.
     #[inline]

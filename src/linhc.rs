@@ -478,12 +478,14 @@ pub(crate) fn open(
     let mut shifts = Vec::with_capacity(3);
     let mut z = Vec::with_capacity(3);
     for (s, y) in secret.s.iter().zip(&mask.y) {
-        let shift = abdlop::scale(s, c)?;
+        let shift = abdlop::scale_secret(s, c)?;
         z.push(abdlop::add(&shift, &y.values)?);
         shifts.push(shift);
     }
-    let mut z_flat = Secret::new(Vec::new());
-    let mut v_flat = Secret::new(Vec::new());
+    // At their final length, so that no reallocation leaves a copy of them in freed memory.
+    let total: usize = z.iter().map(|z| z.len() * z.ring().degree()).sum();
+    let mut z_flat = Secret::new(Vec::with_capacity(total));
+    let mut v_flat = Secret::new(Vec::with_capacity(total));
     for (z, v) in z.iter().zip(&shifts) {
         z_flat.extend_from_slice(&abdlop::flatten(z)?);
         v_flat.extend_from_slice(&abdlop::flatten(v)?);

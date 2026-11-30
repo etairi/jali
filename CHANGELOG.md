@@ -3,6 +3,74 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
+## [0.4.0] - 2026-11-30
+
+Proofs and transcripts are those of 0.3.5, in both modes and with every feature, with and
+without the new ones.
+
+### Added
+
+- The feature `constant-time`, off by default: the measures against timing side channels that
+  cost time. Without it these run in variable time, with the same outputs.
+  - The Gaussian sampler compares every entry of its tables, by borrow chains, instead of
+    stopping at the first entry below the table value.
+  - Its Bernoulli test decides from the top 128 bits of the uniform value and an enclosure of
+    $`2^{127}e^{-x}`$ computed in a fixed sequence of operations (twelve squarings of an
+    eleven-term Taylor sum), with the exact test's decisions. The exact test runs with
+    probability below $`2^{-109}`$ per candidate, instead of below $`2^{-19}`$ at a rate that
+    depends on the candidate.
+  - The rejection tests compute their exponential in a fixed number of steps, with the same
+    value for every input.
+  - A product with a secret polynomial (a witness, a mask, a value derived from them) always
+    takes the transformed path, instead of the cheaper one that the shape of the operand (zero,
+    a scalar, a monomial) chose, and no zero operand is skipped: secret variants of the
+    matrix, bilinear and dot products, of the scaling by a challenge and of the ring product,
+    used by the commitment, the opening proof, the quadratic and toolbox provers and the
+    evaluations of a witness.
+  - The witness mapping's integer evaluations take the path that public bounds from the norms
+    of the variables choose, not the witness's magnitudes, and multiply witness polynomials
+    without skipping their zero coefficients. The carries' sign and range checks take no branch
+    on the carry.
+  - The conditional subtractions and selections of the arithmetic (transforms, residues,
+    Barrett and Shoup reductions, centring, negation) go through one module: on x86 conditional
+    moves of the `cmov` crate, where the compiler had turned the scalar transform's conditional
+    subtractions into branches, and plain comparisons elsewhere, which compile to `csel` on
+    AArch64. Signed values and products modulo $`q<2^{64}`$ are reduced by a reciprocal
+    instead of a division instruction, also in `Poly::new`, and a loop of the residues that
+    subtracted the prime while it could became two conditional subtractions.
+  - The reduction of 256-bit values takes the remainder of every value (variable time in the
+    public modulus only), without the shortcut for a value below the modulus, and the maximum
+    in `Poly::norm_infinity` and in the toolbox's projections and the squares of the squared
+    norms are taken without a branch on the values.
+  - The provers and the commitment run with Arm's data-independent timing (DIT) set, through
+    the guard of side-channel-toolkit, and so do their tasks on rayon's threads with the
+    feature `parallel`: about 4 % to 5 % of a proof on an Apple M4.
+- The dependency `cmov`, already in the tree through `crypto-bigint`, and the dependency
+  `side-channel-toolkit` 0.1, with the feature `constant-time` only.
+- The feature `zeroize`, on by default: the wiping of secrets that happens by itself, on drop
+  (coefficients, residues and transforms, sponge and PRG states, sampler buffers, the AES key
+  schedule) and of the scratch buffers of an operation. Without it proving is faster and leaves
+  secrets in freed memory. Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that
+  the API returns wipe either way. The dependencies `aes` and `ctr` take their `zeroize`
+  features from it. With it the bit writer also wipes its buffer on drop and moves a growing
+  buffer to a larger one, wiping the old one, since it serializes the messages of attempts that
+  may be rejected, and the prover wipes those serializations once absorbed.
+
+### Changed
+
+- The `Debug` output of `codec::BitWriter` shows its lengths, not its bytes.
+- The LinHC opening allocates its flattened responses at their final length, so that no
+  reallocation leaves a copy of them in freed memory.
+- In every build, the sampler forms the sign and the absolute values of a candidate with masks,
+  and the rejection tests compare without a branch on a secret and decide once, at the end,
+  instead of returning early on the sign of the inner product (Rej2).
+- In every build, the CRT reconstruction compares the digits of a centred value with those of
+  half the product of the primes all the way down, instead of stopping at the first digit that
+  differs, and selects the representative of a negative value, and the centred
+  representatives of the wide arithmetic take their sign by a selection: these branched on the
+  sign of every coefficient of a product, including the products with secret polynomials (found
+  by a Memcheck run of proofs, x86-64, rustc 1.100).
+
 ## [0.3.5] - 2026-11-27
 
 Proofs and transcripts are those of 0.3.4, in both modes and with every feature (checked on

@@ -13,7 +13,7 @@ use crate::{
     linhc,
     math::{
         ConstantSum, Poly, PolyNtt, PolyVec, Ring, SparsePolyMat, SparsePolyVec, U256, int,
-        terms::{Accumulator, Shape, Term},
+        terms::{Accumulator, Shape, Term, skips_zero},
     },
     rand::take_seed,
     transcript::{Protocol, Transcript},
@@ -657,12 +657,14 @@ impl QuadEq {
         }
         Ok(())
     }
-    /// Evaluate the full ring equation on an interleaved witness.
+    /// Evaluate the full ring equation on an interleaved witness. The witness is secret: with
+    /// the feature `constant-time` its entries are not classified (`Shape::of_secret`), with the
+    /// same value.
     pub fn evaluate(&self, witness: &PolyVec) -> Result<Poly, Error> {
         self.check(witness.ring(), witness.len())?;
         self.r2
-            .bilinear(witness, witness)?
-            .add(&self.r1.dot(witness)?)?
+            .bilinear_secret(witness, witness)?
+            .add(&self.r1.dot_secret(witness)?)?
             .add(&self.r0)
     }
     /// [`QuadEq::evaluate_constant`] with the witness products of `pairs`: each quadratic
@@ -682,7 +684,7 @@ impl QuadEq {
                 Some(product) => sum.add_product(a, product),
                 None => {
                     let w = witness.entries();
-                    let product = w[usize::from(r)].mul(&w[usize::from(c)])?;
+                    let product = w[usize::from(r)].mul_secret(&w[usize::from(c)])?;
                     sum.add_product(a, &product);
                 }
             }
@@ -799,7 +801,7 @@ impl PairProducts {
         let w = witness.entries();
         let values = crate::par::try_map(keys.len(), |k| {
             let (r, c) = keys[k];
-            w[usize::from(r)].mul(&w[usize::from(c)])
+            w[usize::from(r)].mul_secret(&w[usize::from(c)])
         })?;
         self.products.extend(keys.into_iter().zip(values));
         Ok(true)
@@ -889,7 +891,8 @@ fn challenge_ext(
     }
     fields::write_below(&mut w, w1, &scheme.compression.hint_modulus())?;
     let mut transcript = transcript.clone();
-    transcript.absorb(&w.into_bytes()?);
+    // The prover's t and v of an attempt, which may be rejected.
+    transcript.absorb(&Secret::new(w.into_bytes()?));
     scheme.squeeze_challenge(&mut transcript)
 }
 /// Row $`\ell`$ of the matrix $`B`$ with one more row, the row of the commitment to $`t`$.
@@ -941,6 +944,7 @@ pub(crate) fn prove_seeded(
     context: &[u8],
     seed: &Secret<[u8; 32]>,
 ) -> Result<QuadProof, Error> {
+    let _dit = crate::ct::dit();
     let transcript = transcript(scheme, commitment, equation, context)?;
     Ok(prove_in(
         scheme,
@@ -1019,7 +1023,8 @@ pub(crate) fn prove_core<U: Send>(
 struct MaskLinear {
     ring: Arc<Ring>,
     dim: usize,
-    /// The nonzero $`w_k`$, each classified and, if general, transformed once.
+    /// The nonzero $`w_k`$ (every one with the feature `constant-time`, as they come from the
+    /// witness), each classified by `Term::new_secret` and, if general, transformed once.
     terms: Vec<(usize, Poly, Term)>,
 }
 impl MaskLinear {
@@ -1032,7 +1037,7 @@ impl MaskLinear {
             w[usize::from(i)].add_assign(p)?;
         }
         let mut sums: Vec<Accumulator> = (0..dim).map(|_| Accumulator::new(&ring)).collect();
-        let s_terms: Vec<Term> = s.entries().iter().map(Term::new).collect();
+        let s_terms: Vec<Term> = s.entries().iter().map(Term::new_secret).collect();
         // out += a b, for a and b with their terms.
         let add_product = |out: &mut Poly,
                            sum: &mut Accumulator,
@@ -1054,8 +1059,9 @@ impl MaskLinear {
         let mut terms = Vec::new();
         for (k, (mut wk, mut sum)) in w.into_iter().zip(sums).enumerate() {
             sum.finish_into(&mut wk)?;
-            if !wk.is_zero() {
-                let term = Term::new(&wk);
+            // The w_k come from the witness.
+            if !skips_zero::<true>(&wk) {
+                let term = Term::new_secret(&wk);
                 terms.push((k, wk, term));
             }
         }
@@ -1077,7 +1083,7 @@ impl MaskLinear {
                 Term::Cheap(shape) => {
                     shape.add_product_to(&mut out, yk)?;
                 }
-                Term::General(x) => match Shape::of(yk) {
+                Term::General(x) => match Shape::of_secret(yk) {
                     Shape::General => sum.mac(x, &yk.to_ntt(), &mut out)?,
                     cheap => {
                         cheap.add_product_to(&mut out, wk)?;
@@ -1133,7 +1139,7 @@ impl<'a> Quadratic<'a> {
             let mut inner_sum = Accumulator::new(ring);
             for &(_, c, p, ref term) in row {
                 let yc = &y.entries()[c];
-                let shape = *shapes[c].get_or_insert_with(|| Shape::of(yc));
+                let shape = *shapes[c].get_or_insert_with(|| Shape::of_secret(yc));
                 match (term, shape) {
                     (Term::General(a), Shape::General) => {
                         let b = transforms[c].get_or_insert_with(|| yc.to_ntt());
@@ -1149,8 +1155,8 @@ impl<'a> Quadratic<'a> {
             }
             inner_sum.finish_into(&mut inner)?;
             let yr = &y.entries()[r];
-            let shape = *shapes[r].get_or_insert_with(|| Shape::of(yr));
-            match (shape, Shape::of(&inner)) {
+            let shape = *shapes[r].get_or_insert_with(|| Shape::of_secret(yr));
+            match (shape, Shape::of_secret(&inner)) {
                 (Shape::Zero, _) | (_, Shape::Zero) => {}
                 (Shape::General, Shape::General) => {
                     let a = transforms[r].get_or_insert_with(|| yr.to_ntt());
@@ -1205,7 +1211,7 @@ pub(crate) fn prove_core_ext<U: Send>(
         crate::par::speculation_width(),
         ext,
         |y1, y21, w1, mask| {
-            let by = scheme.b.mul(y21)?;
+            let by = scheme.b.mul_secret(y21)?;
             let minus_by = PolyVec::new(
                 by.ring().clone(),
                 by.entries().iter().map(Poly::neg).collect(),

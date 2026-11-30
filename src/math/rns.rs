@@ -352,7 +352,7 @@ fn centred_residues(ring: &Ring, coeffs: &Coeffs, i: usize) -> Vec<u64> {
     let reducer = ring.reducers[i];
     let narrow = move |v: u128, half: u128| {
         let r = reducer.reduce(v);
-        if v > half { sub_mod(r, q, p) } else { r }
+        crate::ct::select(v > half, sub_mod(r, q, p), r)
     };
     match coeffs {
         // q < 2^63: a canonical value is a word, and its residue is native.
@@ -375,11 +375,11 @@ fn centred_residues(ring: &Ring, coeffs: &Coeffs, i: usize) -> Vec<u64> {
             values
                 .iter()
                 .map(|&v| {
-                    let mut r = v;
-                    while r >= p {
-                        r -= p;
-                    }
-                    if v > half { sub_mod(r, q, p) } else { r }
+                    // v < 2^63 < 4p, as every prime exceeds 2^61: two conditional
+                    // subtractions, whatever v is.
+                    debug_assert!(u128::from(v) < 4 * u128::from(p));
+                    let r = crate::ct::csub(crate::ct::csub(v, 2 * p), p);
+                    crate::ct::select(v > half, sub_mod(r, q, p), r)
                 })
                 .collect()
         }
@@ -400,13 +400,7 @@ fn centred_residues(ring: &Ring, coeffs: &Coeffs, i: usize) -> Vec<u64> {
                 .iter()
                 .map(|x| {
                     let r = ring.residue(x, i);
-                    if !ring.is_negative(x) {
-                        r
-                    } else if r >= q {
-                        r - q
-                    } else {
-                        r + (p - q)
-                    }
+                    crate::ct::select(ring.is_negative(x), sub_mod(r, q, p), r)
                 })
                 .collect(),
         },

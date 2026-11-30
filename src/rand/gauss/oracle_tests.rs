@@ -281,6 +281,112 @@ fn decisions_at_and_near_the_cutoff_equal_the_exact_test() {
     }
 }
 
+/// The sampler inputs of the constant-time enclosure's tests: those of [`inputs`], and for
+/// $`t\le9`$ every offset.
+fn every_input(t: u32, rng: &mut Rng, random: usize) -> Vec<(u128, u128)> {
+    if t > 9 {
+        return inputs(t, rng, random);
+    }
+    let mut out = Vec::new();
+    for u in 0..1u128 << (t - 1) {
+        for k in 0..=LARGEST {
+            for b in 0..=1 {
+                out.push(operands(u, k, b, t));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_constant_time_enclosure_contains_the_exact_cutoff_on_sampler_inputs() {
+    let mut rng = Rng(6);
+    let mut widest = 0;
+    for t in bernoulli_widths() {
+        for (a, v) in every_input(t, &mut rng, 64) {
+            let [lower, upper] = bernoulli::exp_bounds_ct(a, v, t).expect("sampler inputs");
+            let c = cutoff(a, v, t);
+            let (l, u) = (
+                U256::from(lower).shl_vartime(65),
+                U256::from(upper).shl_vartime(65),
+            );
+            // What the decisions need: within 2^64 of the enclosure.
+            let slack = U256::ONE.shl_vartime(64);
+            assert!(
+                l < c.wrapping_add(&slack) && c < u.wrapping_add(&slack),
+                "t {t}, a {a}, v {v}"
+            );
+            // What `exp_negative` documents, about 2^22 units, holds here too.
+            let documented = U256::ONE.shl_vartime(23);
+            assert!(l <= c.wrapping_add(&documented) && c <= u.wrapping_add(&documented));
+            widest = widest.max(upper - lower);
+        }
+    }
+    // The width sets how often the exact test runs: 2(U - L) + 2 of the 2^128 top values.
+    assert!(widest < 1 << 18, "width {widest}");
+}
+
+#[test]
+fn constant_time_decisions_at_and_near_the_cutoff_equal_the_exact_test() {
+    let mut rng = Rng(7);
+    let mut deltas: Vec<i128> = vec![0, 1, -1];
+    for j in 1..127 {
+        deltas.extend([
+            1i128 << j,
+            -(1i128 << j),
+            (1i128 << j) + 1,
+            -(1i128 << j) - 1,
+        ]);
+    }
+    let top = U256::ONE.shl_vartime(192);
+    let mut decided = [0u64; 2];
+    let top128 = |value: &U256| crate::math::int::to_u128(&value.shr_vartime(64)).unwrap();
+    for t in bernoulli_widths() {
+        for (a, v) in inputs(t, &mut rng, 2) {
+            let c = cutoff(a, v, t);
+            if c < top {
+                // The cutoff's own top 128 bits are never decided early.
+                assert_eq!(
+                    bernoulli::decide_ct(a, v, t, top128(&c)),
+                    None,
+                    "t {t}, a {a}"
+                );
+            }
+            let mut values: Vec<U256> = deltas
+                .iter()
+                .filter_map(|delta| {
+                    let magnitude = U256::from(delta.unsigned_abs());
+                    if *delta < 0 {
+                        (magnitude <= c).then(|| c.wrapping_sub(&magnitude))
+                    } else {
+                        Some(c.wrapping_add(&magnitude))
+                    }
+                })
+                .collect();
+            // And across the whole range of top values.
+            values.extend((0..8).map(|_| {
+                U256::from_le_slice(&core::array::from_fn::<u8, 32, _>(|i| {
+                    if i < 24 { rng.next() as u8 } else { 0 }
+                }))
+            }));
+            for value in values.into_iter().filter(|value| *value < top) {
+                let h = top128(&value);
+                if let Some(accept) = bernoulli::decide_ct(a, v, t, h) {
+                    // Every uniform value with these top bits takes this decision.
+                    let low = U256::from(h).shl_vartime(64);
+                    let high_end = low.wrapping_add(&U256::ONE.shl_vartime(64));
+                    assert!(
+                        if accept { high_end <= c } else { low >= c },
+                        "t {t}, a {a}, v {v}"
+                    );
+                    decided[usize::from(accept)] += 1;
+                }
+            }
+        }
+    }
+    assert!(decided[0] > 1000 && decided[1] > 1000, "{decided:?}");
+}
+
 /// A stream over fixed bytes.
 struct Tape {
     bytes: Vec<u8>,

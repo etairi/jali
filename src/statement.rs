@@ -1857,17 +1857,21 @@ fn centred_i64(p: &Poly) -> Option<(Secret<Vec<i64>>, u128)> {
     let mut max = 0u128;
     for v in values.iter() {
         out.push(i64::try_from(*v).ok()?);
-        max = max.max(v.unsigned_abs());
+        // The larger of the two by a mask, as `v` may be a witness coefficient.
+        let m = v.unsigned_abs();
+        max ^= (max ^ m) & 0u128.wrapping_sub(u128::from(m > max));
     }
     Some((out, max))
 }
 /// `out += ab` in $`\mathbb Z[X]/(X^d+1)`$ for `i64` coefficients: for each $`a_i\ne0`$ the
 /// products by $`b_0,\dots,b_{d-i-1}`$ land on `out[i..]`, the others, negated, on `out[..i]`.
 /// The caller bounds every partial sum below $`2^{127}`$ in magnitude, so no step overflows.
-fn negacyclic_mac(a: &[i64], b: &[i64], out: &mut [i128]) {
+/// With `SKIP` the zero coefficients of `a` are skipped, for a public `a`: without it every
+/// one takes its products, for an `a` that may be secret.
+fn negacyclic_mac<const SKIP: bool>(a: &[i64], b: &[i64], out: &mut [i128]) {
     let d = a.len();
     for (i, &x) in a.iter().enumerate() {
-        if x == 0 {
+        if SKIP && x == 0 {
             continue;
         }
         let x = i128::from(x);
@@ -1904,11 +1908,25 @@ fn negacyclic_coefficient(a: &[i64], b: &[i64], m: usize) -> i128 {
 /// +\sum_{ij}d\|a_{ij}\|_\infty\,d\|w_i\|_\infty\|w_j\|_\infty`$ in saturating arithmetic, with
 /// every $`d\|w_i\|_\infty\|w_j\|_\infty`$ below $`2^{63}`$, so that the coefficients of
 /// $`w_iw_j`$ fit `i64` for their product by $`a_{ij}`$.
+/// Whether a product of two witness polynomials skips the zero coefficients of one: not with the
+/// feature `constant-time`.
+const SKIP_SECRET_ZEROS: bool = !cfg!(feature = "constant-time");
+
+/// The fast evaluation, or `None`. With `bounds`, public bounds on the magnitudes of the witness
+/// coefficients (the norms of their variables, checked before), the choice of this path depends
+/// on them alone and not on the witness: the feature `constant-time` passes them. Without, the
+/// witness's own largest magnitudes decide.
 fn integer_evaluate_fast(
     form: &QuadEq,
     witness: &[Poly],
     constant_only: bool,
+    bounds: Option<&[u128]>,
 ) -> Option<Secret<Vec<i128>>> {
+    if let Some(bounds) = bounds
+        && bounds.iter().any(|b| *b >= 1 << 63)
+    {
+        return None;
+    }
     type Centred = (Secret<Vec<i64>>, u128);
     fn ensure(cache: &mut [Option<Centred>], witness: &[Poly], i: usize) -> Option<()> {
         if cache[i].is_none() {
@@ -1926,7 +1944,10 @@ fn integer_evaluate_fast(
         let i = usize::from(i);
         ensure(&mut cache, witness, i)?;
         let (values, max) = centred_i64(a)?;
-        let w_max = cache[i].as_ref()?.1;
+        let w_max = match bounds {
+            Some(bounds) => bounds[i],
+            None => cache[i].as_ref()?.1,
+        };
         bound = bound.saturating_add(dd.saturating_mul(max).saturating_mul(w_max));
         if max != 0 {
             linear.push((i, values));
@@ -1938,9 +1959,11 @@ fn integer_evaluate_fast(
         ensure(&mut cache, witness, i)?;
         ensure(&mut cache, witness, j)?;
         let (values, max) = centred_i64(a)?;
-        let inner = dd
-            .saturating_mul(cache[i].as_ref()?.1)
-            .saturating_mul(cache[j].as_ref()?.1);
+        let (w_i, w_j) = match bounds {
+            Some(bounds) => (bounds[i], bounds[j]),
+            None => (cache[i].as_ref()?.1, cache[j].as_ref()?.1),
+        };
+        let inner = dd.saturating_mul(w_i).saturating_mul(w_j);
         if inner >= 1 << 63 {
             return None;
         }
@@ -1956,7 +1979,7 @@ fn integer_evaluate_fast(
     // w_i w_j in full, as i64: its coefficients are at most d|w_i||w_j| < 2^63.
     let full_product = |i: usize, j: usize| -> Secret<Vec<i64>> {
         let mut v = Secret::new(vec![0i128; d]);
-        negacyclic_mac(w(i), w(j), &mut v);
+        negacyclic_mac::<SKIP_SECRET_ZEROS>(w(i), w(j), &mut v);
         Secret::new(v.iter().map(|x| *x as i64).collect())
     };
     if constant_only {
@@ -1990,37 +2013,61 @@ fn integer_evaluate_fast(
     }
     let mut out = Secret::new(r0.iter().map(|x| i128::from(*x)).collect::<Vec<_>>());
     for (i, a) in &linear {
-        negacyclic_mac(a, w(*i), &mut out);
+        negacyclic_mac::<true>(a, w(*i), &mut out);
     }
     for (i, j, a) in &quadratic {
         let v = full_product(*i, *j);
-        negacyclic_mac(a, &v, &mut out);
+        negacyclic_mac::<true>(a, &v, &mut out);
     }
     Some(out)
 }
 /// The constant coefficient of [`integer_evaluate`], with its refusals: by the fast path when
 /// its bound holds, otherwise from the full checked evaluation.
-fn integer_evaluate_constant(form: &QuadEq, witness: &[Poly]) -> Result<Wide, Error> {
-    match integer_evaluate_fast(form, witness, true) {
+fn integer_evaluate_constant(
+    form: &QuadEq,
+    witness: &[Poly],
+    bounds: Option<&[u128]>,
+) -> Result<Wide, Error> {
+    match integer_evaluate_fast(form, witness, true, bounds) {
         Some(value) => Ok(Wide(I512::from_i128(value[0]))),
-        None => Ok(integer_evaluate(form, witness)?[0]),
+        None => Ok(integer_evaluate(form, witness, bounds)?[0]),
     }
 }
 /// The integer evaluation of a form on centred representatives: in `i64` coefficients and
 /// `i128` sums when a bound shows that nothing overflows, otherwise in checked `i128` when
 /// every step fits, and otherwise again in 512 bits. All give the same integers when they
-/// succeed.
-fn integer_evaluate(form: &QuadEq, witness: &[Poly]) -> Result<Secret<Vec<Wide>>, Error> {
-    if let Some(values) = integer_evaluate_fast(form, witness, false) {
+/// succeed. With `bounds` ([`integer_evaluate_fast`]) the checked `i128` evaluation, whose
+/// success depends on the witness, is skipped for the 512-bit one.
+fn integer_evaluate(
+    form: &QuadEq,
+    witness: &[Poly],
+    bounds: Option<&[u128]>,
+) -> Result<Secret<Vec<Wide>>, Error> {
+    if let Some(values) = integer_evaluate_fast(form, witness, false, bounds) {
         return Ok(Secret::new(
             values.iter().map(|x| Wide(I512::from_i128(*x))).collect(),
         ));
+    }
+    if bounds.is_some() {
+        return integer_evaluate_as::<Wide>(form, witness);
     }
     match integer_evaluate_as::<i128>(form, witness) {
         Ok(values) => Ok(Secret::new(
             values.iter().map(|x| Wide(I512::from_i128(*x))).collect(),
         )),
         Err(_) => integer_evaluate_as::<Wide>(form, witness),
+    }
+}
+/// A bound on the magnitude of every centred coefficient of a block with this norm, which
+/// [`Compiled::map_witness`] checks: $`\lfloor\sqrt b\rfloor`$ for a squared Euclidean bound
+/// $`b`$, $`\beta`$ for the infinity norms, 1 for binary blocks and `half` (half the statement
+/// modulus) for unbounded ones.
+fn magnitude_bound(norm: Norm, half: u128) -> u128 {
+    match norm {
+        Norm::L2Squared(b) | Norm::L2SquaredRange { max: b, .. } => u128::from(b.isqrt()),
+        Norm::Binary => 1,
+        Norm::Linf(beta) | Norm::LinfExact(beta) => u128::from(beta),
+        Norm::Unbounded => half,
     }
 }
 /// Whether $`p`$ divides the value.
@@ -2030,15 +2077,13 @@ fn divides(p: &NonZero<U256>, value: &Wide) -> bool {
 /// The exact quotient by $`p`$, which must fit `i128` (carries are bounded by linf_bound).
 fn carry(p: &NonZero<U256>, value: &Wide) -> Result<i128, Error> {
     let (magnitude, negative) = value.0.div_unsigned(p).abs_sign();
-    if magnitude.bits_vartime() > 127 {
+    // No branch on the carry, but on an overflow that a checked witness never reaches.
+    if magnitude.shr_vartime(127) != crypto_bigint::U512::ZERO {
         return Err(Error::Overflow);
     }
     let magnitude = int::low_u128(&magnitude) as i128;
-    Ok(if bool::from(negative) {
-        -magnitude
-    } else {
-        magnitude
-    })
+    let mask = -i128::from(negative.to_u8());
+    Ok((magnitude ^ mask) - mask)
 }
 use zeroize::Zeroize;
 impl Compiled {
@@ -2073,7 +2118,7 @@ impl Compiled {
     /// [`Compiled::prove_bytes_with_seed`] with the seed by reference, the same proof for the
     /// same seed. For a caller that keeps its seed in a buffer of its own that it wipes: no copy
     /// of the seed is passed by value, which would leave one on the stack, and the one this
-    /// function makes lives in a buffer wiped on drop.
+    /// function makes lives in a buffer wiped on drop (with the feature `zeroize`).
     pub fn prove_bytes_with_seed_ref(
         &self,
         pp_seed: [u8; 32],
@@ -2092,6 +2137,7 @@ impl Compiled {
         context: &[u8],
         seed: &Secret<[u8; 32]>,
     ) -> Result<(Abdlop, tbox::Proof), Error> {
+        let _dit = crate::ct::dit();
         let (s1, m) = self.map_witness(witness)?;
         let scheme = Abdlop::new(pp_seed, self.params.clone())?;
         let proof = tbox::prove_seeded(&scheme, &self.statement, &s1, &m, context, seed)?;
@@ -2174,6 +2220,10 @@ impl Compiled {
             return Err(Error::Dimension);
         }
         let mut original = Vec::new();
+        // With the feature `constant-time`, public bounds on the magnitudes of the coefficients,
+        // from the norms checked below, choose the path of the integer evaluations.
+        let half = int::to_u128(&self.source.ring.modulus().shr_vartime(1)).unwrap_or(u128::MAX);
+        let mut bounds = Vec::new();
         for var in &self.source.variables {
             let block = witness.get(&var.name).ok_or(Error::Witness)?;
             if block.len() != var.count || block.iter().any(|p| p.ring() != &self.source.ring) {
@@ -2216,7 +2266,12 @@ impl Compiled {
                 return Err(Error::Witness);
             }
             original.extend(block.iter().cloned());
+            bounds.extend(std::iter::repeat_n(
+                magnitude_bound(var.norm, half),
+                block.len(),
+            ));
         }
+        let bounds = cfg!(feature = "constant-time").then_some(bounds.as_slice());
         let mut mapped = vec![Poly::zero(self.ring.clone()); self.params.m1 + self.params.l];
         let lifted_ring = Ring::with_modulus(self.ring.modulus(), self.source.ring.degree())?;
         for (i, p) in original.iter().enumerate() {
@@ -2291,14 +2346,14 @@ impl Compiled {
                 Carry::Slot {
                     poly, coefficient, ..
                 } => {
-                    let value = integer_evaluate_constant(&constraint.form, &original)?;
+                    let value = integer_evaluate_constant(&constraint.form, &original, bounds)?;
                     if !divides(p, &value) {
                         return Err(Error::Witness);
                     }
                     mapped[poly].set_coefficient(coefficient, carry(p, &value)?)?;
                 }
                 Carry::Components { start, count, .. } => {
-                    let value = integer_evaluate(&constraint.form, &original)?;
+                    let value = integer_evaluate(&constraint.form, &original, bounds)?;
                     if value.iter().any(|x| !divides(p, x)) {
                         return Err(Error::Witness);
                     }
@@ -2480,6 +2535,7 @@ impl Compiled {
         context: &[u8],
         seed: &Secret<[u8; 32]>,
     ) -> Result<(Abdlop, tbox::ExtractableProof), Error> {
+        let _dit = crate::ct::dit();
         let (s1, m) = self.map_witness(witness)?;
         let scheme = Abdlop::new(pp_seed, self.params.clone())?;
         let proof = tbox::prove_extractable_seeded(

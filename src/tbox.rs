@@ -402,7 +402,10 @@ fn projections(matrices: &Projections, exact: bool, values: &[i128]) -> Result<V
     if values.len() != cols {
         return Err(Error::Dimension);
     }
-    let max = values.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+    // The maximum by selections with the feature `constant-time`: the values are the witness's.
+    // The path then depends on whether it reaches the threshold, which witnesses of a valid
+    // statement, far smaller, never do.
+    let max = crate::ct::max_of(values.iter().map(|v| v.unsigned_abs()));
     if !cols.is_multiple_of(4) || max > i64::MAX as u128 / cols.max(1) as u128 {
         return projections_checked(matrices, exact, values);
     }
@@ -1143,6 +1146,7 @@ pub(crate) fn prove_seeded(
     context: &[u8],
     seed: &Secret<[u8; 32]>,
 ) -> Result<Proof, Error> {
+    let _dit = crate::ct::dit();
     prove_with_attempts(
         scheme,
         statement,
@@ -1347,7 +1351,8 @@ fn prove_rounds_mode(
             ],
             &matrices,
         )?;
-        transcript.absorb(&range_message(scheme, &ze, &zd)?);
+        // The responses of an attempt, which may be rejected.
+        transcript.absorb(&Secret::new(range_message(scheme, &ze, &zd)?));
         let mut proof_seed = Secret::new([0; 32]);
         random.fill(&mut *proof_seed)?;
         #[cfg(test)]
@@ -1435,6 +1440,7 @@ pub(crate) fn prove_extractable_seeded(
     seed: &Secret<[u8; 32]>,
     key: Option<&LinhcKey>,
 ) -> Result<ExtractableProof, Error> {
+    let _dit = crate::ct::dit();
     statement.check_witness(scheme, s1, m)?;
     let (proof, linhc) = prove_rounds_mode(
         scheme,

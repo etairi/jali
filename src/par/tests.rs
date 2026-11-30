@@ -249,3 +249,26 @@ fn maps_keep_the_order_and_return_the_first_error_in_order() {
         }
     });
 }
+
+/// With the feature `constant-time` every task of a computation that holds a guard, as the
+/// provers do, runs with DIT set where the processor has it, in every pool and whichever thread
+/// runs it: the caller's thread under its guard, rayon's under each task's own.
+#[cfg(feature = "constant-time")]
+#[test]
+fn every_task_runs_with_dit() {
+    use side_channel_toolkit::dit::{is_enabled, is_supported};
+    in_pools(|| {
+        let _dit = crate::ct::dit();
+        let seen = map_min(512, 2, |_| is_enabled());
+        assert!(seen.iter().all(|&set| set || !is_supported()));
+        let all = std::sync::atomic::AtomicBool::new(true);
+        try_for_each_min((0..512).collect::<Vec<u32>>(), 2, |_| {
+            if !is_enabled() && is_supported() {
+                all.store(false, Ordering::Relaxed);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(all.load(Ordering::Relaxed));
+    });
+}

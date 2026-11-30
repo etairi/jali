@@ -1,7 +1,7 @@
 use super::{
     Poly, PolyNtt, Ring,
     constant::ConstantSum,
-    terms::{Accumulator, Shape, Term},
+    terms::{Accumulator, Shape, Term, skips_zero},
 };
 use crate::wipe::Secret;
 use crate::{Error, params::moduli::NADDS};
@@ -312,15 +312,29 @@ impl PolyMat {
     /// $`q`$, so each row is the exact dot product of the row with the vector. A matrix built
     /// from its nonzero entries visits those only.
     pub fn mul(&self, vector: &PolyVec) -> Result<PolyVec, Error> {
+        self.mul_with::<false>(vector)
+    }
+    /// [`PolyMat::mul`] with a vector that may be secret: with the feature `constant-time` its
+    /// entries are not classified ([`Shape::of_secret`]), so the work does not depend on them,
+    /// and the products are the same.
+    pub(crate) fn mul_secret(&self, vector: &PolyVec) -> Result<PolyVec, Error> {
+        self.mul_with::<true>(vector)
+    }
+    fn mul_with<const SECRET: bool>(&self, vector: &PolyVec) -> Result<PolyVec, Error> {
         self.check_vector(vector)?;
-        let shapes: Secret<Vec<Shape>> =
-            Secret::new(vector.entries.iter().map(Shape::of).collect());
+        let shapes: Secret<Vec<Shape>> = Secret::new(
+            vector
+                .entries
+                .iter()
+                .map(Shape::of_maybe_secret::<SECRET>)
+                .collect(),
+        );
         let transformed = transform_where(vector, &shapes, &self.meets_general());
         self.rows_with(vector, &shapes, &transformed)
     }
     /// The products of `self` and `other` with one vector, which is classified and transformed
     /// once for both: each product takes the arithmetic of [`PolyMat::mul`], so the results
-    /// are those of two calls.
+    /// are those of two calls. The vector may be secret, as for [`PolyMat::mul_secret`].
     pub(crate) fn mul_pair(
         &self,
         other: &Self,
@@ -329,7 +343,7 @@ impl PolyMat {
         self.check_vector(vector)?;
         other.check_vector(vector)?;
         let shapes: Secret<Vec<Shape>> =
-            Secret::new(vector.entries.iter().map(Shape::of).collect());
+            Secret::new(vector.entries.iter().map(Shape::of_secret).collect());
         let meets: Vec<bool> = self
             .meets_general()
             .iter()
@@ -752,6 +766,15 @@ impl SparsePolyMat {
     /// sum is reduced, and each row takes one product by $`x_r`$. Every step is exact modulo
     /// $`q`$, so the value is the sum of the products $`x_rR_{rc}y_c`$.
     pub fn bilinear(&self, x: &PolyVec, y: &PolyVec) -> Result<Poly, Error> {
+        self.bilinear_with::<false>(x, y)
+    }
+    /// [`SparsePolyMat::bilinear`] with vectors that may be secret: with the feature
+    /// `constant-time` their entries and the row sums are neither classified nor skipped as
+    /// zero, with the same value.
+    pub(crate) fn bilinear_secret(&self, x: &PolyVec, y: &PolyVec) -> Result<Poly, Error> {
+        self.bilinear_with::<true>(x, y)
+    }
+    fn bilinear_with<const SECRET: bool>(&self, x: &PolyVec, y: &PolyVec) -> Result<Poly, Error> {
         if x.len() != self.dim || y.len() != self.dim {
             return Err(Error::Dimension);
         }
@@ -763,10 +786,13 @@ impl SparsePolyMat {
         let same = std::ptr::eq(x, y);
         let mut out = Poly::zero(ring.clone());
         let mut outer = Accumulator::new(ring);
-        self.for_each_row_sum(y, |r, inner, y_ntt| {
+        self.for_each_row_sum::<SECRET>(y, |r, inner, y_ntt| {
             // The row is complete: out += x_r (sum_c R_rc y_c).
             let xr = &x.entries[r];
-            match (Shape::of(xr), Shape::of(inner)) {
+            match (
+                Shape::of_maybe_secret::<SECRET>(xr),
+                Shape::of_maybe_secret::<SECRET>(inner),
+            ) {
                 (Shape::Zero, _) | (_, Shape::Zero) => {}
                 (Shape::General, Shape::General) => {
                     let own;
@@ -792,7 +818,8 @@ impl SparsePolyMat {
     }
     /// The constant coefficient of [`SparsePolyMat::bilinear`] with $`x=y`$, exactly: each row's
     /// inner sum as `bilinear` computes it, then only the constant coefficient of its product by
-    /// $`y_r`$, a dot product, instead of the product.
+    /// $`y_r`$, a dot product, instead of the product. `y` may be secret (a witness), as for
+    /// [`SparsePolyMat::bilinear_secret`].
     pub(crate) fn bilinear_constant(
         &self,
         y: &PolyVec,
@@ -804,9 +831,9 @@ impl SparsePolyMat {
         if y.ring != self.ring {
             return Err(Error::RingMismatch);
         }
-        self.for_each_row_sum(y, |r, inner, _| {
+        self.for_each_row_sum::<true>(y, |r, inner, _| {
             let yr = &y.entries[r];
-            if !yr.is_zero() && !inner.is_zero() {
+            if !skips_zero::<true>(yr) && !skips_zero::<true>(inner) {
                 sum.add_product(yr, inner);
             }
             Ok(())
@@ -815,8 +842,9 @@ impl SparsePolyMat {
     /// For each row $`r`$ that has an entry, in order, `f(r, inner, y_ntt)` with
     /// $`\mathit{inner}=\sum_cR_{rc}y_c`$: zero entries skipped, scalar and monomial products in
     /// the coefficient domain, the others as transformed products, each $`y_c`$ transformed at
-    /// most once into `y_ntt`, which `f` may fill and use as well.
-    fn for_each_row_sum(
+    /// most once into `y_ntt`, which `f` may fill and use as well. With `SECRET` the entries of
+    /// `y` are classified by [`Shape::of_secret`].
+    fn for_each_row_sum<const SECRET: bool>(
         &self,
         y: &PolyVec,
         mut f: impl FnMut(usize, &Poly, &mut [Option<PolyNtt>]) -> Result<(), Error>,
@@ -834,7 +862,8 @@ impl SparsePolyMat {
                 && let shape = Shape::of(p)
                 && shape != Shape::Zero
             {
-                let y_shape = *y_shapes[c].get_or_insert_with(|| Shape::of(yc));
+                let y_shape =
+                    *y_shapes[c].get_or_insert_with(|| Shape::of_maybe_secret::<SECRET>(yc));
                 match (shape, y_shape) {
                     (Shape::General, Shape::General) => {
                         let b = y_ntt[c].get_or_insert_with(|| yc.to_ntt());
@@ -1067,6 +1096,14 @@ impl SparsePolyVec {
     /// Sparse dot product: zero entries skipped, products with a scalar or monomial factor in
     /// the coefficient domain, the others as transformed products reduced together; exact.
     pub fn dot(&self, x: &PolyVec) -> Result<Poly, Error> {
+        self.dot_with::<false>(x)
+    }
+    /// [`SparsePolyVec::dot`] with a vector that may be secret, whose entries are classified by
+    /// [`Shape::of_secret`], with the same value.
+    pub(crate) fn dot_secret(&self, x: &PolyVec) -> Result<Poly, Error> {
+        self.dot_with::<true>(x)
+    }
+    fn dot_with<const SECRET: bool>(&self, x: &PolyVec) -> Result<Poly, Error> {
         if x.len() != self.dim {
             return Err(Error::Dimension);
         }
@@ -1082,7 +1119,7 @@ impl SparsePolyVec {
             let xi = &x.entries[usize::from(*i)];
             match Shape::of(p) {
                 Shape::Zero => {}
-                Shape::General => match Shape::of(xi) {
+                Shape::General => match Shape::of_maybe_secret::<SECRET>(xi) {
                     Shape::General => sum.mac(&p.to_ntt(), &xi.to_ntt(), &mut out)?,
                     cheap => {
                         cheap.add_product_to(&mut out, p)?;
@@ -1097,7 +1134,8 @@ impl SparsePolyVec {
         Ok(out)
     }
     /// The constant coefficient of [`SparsePolyVec::dot`], added to `sum`: a dot product of
-    /// length $`d`$ per nonzero entry instead of a product.
+    /// length $`d`$ per nonzero entry instead of a product. `x` may be secret (a witness): its
+    /// zero entries are not skipped with the feature `constant-time`.
     pub(crate) fn dot_constant(&self, x: &PolyVec, sum: &mut ConstantSum<'_>) -> Result<(), Error> {
         if x.len() != self.dim {
             return Err(Error::Dimension);
@@ -1110,7 +1148,7 @@ impl SparsePolyVec {
                 continue;
             };
             let xi = &x.entries[usize::from(*i)];
-            if !p.is_zero() && !xi.is_zero() {
+            if !p.is_zero() && !skips_zero::<true>(xi) {
                 sum.add_product(p, xi);
             }
         }

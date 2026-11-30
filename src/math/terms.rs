@@ -32,6 +32,26 @@ impl Shape {
             Some(Some((k, c))) => Shape::Monomial(k, c),
         }
     }
+    /// The shape of a polynomial that may be secret: `General` with the feature
+    /// `constant-time`, so that a product with it takes the transformed path whatever its
+    /// coefficients, and [`Shape::of`] without. Either way the products have the same values.
+    #[inline]
+    pub(crate) fn of_secret(p: &Poly) -> Self {
+        if cfg!(feature = "constant-time") {
+            Shape::General
+        } else {
+            Shape::of(p)
+        }
+    }
+    /// [`Shape::of_secret`] when `SECRET`, [`Shape::of`] otherwise.
+    #[inline]
+    pub(crate) fn of_maybe_secret<const SECRET: bool>(p: &Poly) -> Self {
+        if SECRET {
+            Shape::of_secret(p)
+        } else {
+            Shape::of(p)
+        }
+    }
     /// `out += self * x`, where `self` is the shape of a polynomial $`a`$: exact for every
     /// shape but `General`, which returns `false` and leaves `out` to the caller.
     pub(crate) fn add_product_to(&self, out: &mut Poly, x: &Poly) -> Result<bool, Error> {
@@ -82,6 +102,26 @@ impl Term {
             Shape::General => Term::General(p.to_ntt()),
             shape => Term::Cheap(shape),
         }
+    }
+    /// [`Term::new`] for a polynomial that may be secret, after [`Shape::of_secret`]: always
+    /// transformed with the feature `constant-time`.
+    pub(crate) fn new_secret(p: &Poly) -> Self {
+        match Shape::of_secret(p) {
+            Shape::General => Term::General(p.to_ntt()),
+            shape => Term::Cheap(shape),
+        }
+    }
+}
+
+/// Whether a loop over the products of a polynomial that may be secret skips it as zero: never
+/// with the feature `constant-time` when `SECRET` (the products of a zero are zero), and when it
+/// is zero otherwise.
+#[inline]
+pub(crate) fn skips_zero<const SECRET: bool>(p: &Poly) -> bool {
+    if SECRET && cfg!(feature = "constant-time") {
+        false
+    } else {
+        p.is_zero()
     }
 }
 

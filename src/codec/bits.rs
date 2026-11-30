@@ -32,14 +32,53 @@ pub(crate) trait CodeWriter {
 /// little-endian order once full; [`BitWriter::finish`] appends the used bytes of the last
 /// word. The output is a function of the sequence of written bit fields alone, so it equals
 /// that of writing the same fields one bit at a time.
-#[derive(Default, Debug)]
+///
+/// What is written may be secret (the messages of a rejected attempt), so with the feature
+/// `zeroize` the writer wipes its bytes on drop, and a buffer that grows moves to a larger one
+/// and wipes the old one, instead of a reallocation that would leave it in freed memory.
+/// `Debug` shows the lengths only.
+#[derive(Default)]
 pub struct BitWriter {
     bytes: Vec<u8>,
     /// The bits not yet appended, in its low `used` bits; the others are zero.
     word: u64,
     used: u32,
 }
+impl core::fmt::Debug for BitWriter {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BitWriter")
+            .field("bytes", &self.bytes.len())
+            .field("used", &self.used)
+            .finish_non_exhaustive()
+    }
+}
+impl Drop for BitWriter {
+    fn drop(&mut self) {
+        if !crate::wipe::ENABLED {
+            return;
+        }
+        zeroize::Zeroize::zeroize(&mut self.bytes);
+        zeroize::Zeroize::zeroize(&mut self.word);
+    }
+}
 impl BitWriter {
+    /// Room for `additional` more bytes: with the feature `zeroize` in a new buffer, the old one
+    /// wiped (see the type's documentation).
+    #[inline]
+    fn reserve(&mut self, additional: usize) {
+        if self.bytes.capacity() - self.bytes.len() >= additional {
+            return;
+        }
+        if !crate::wipe::ENABLED {
+            self.bytes.reserve(additional);
+            return;
+        }
+        let needed = self.bytes.len() + additional;
+        let mut grown = Vec::with_capacity(needed.max(2 * self.bytes.capacity()).max(64));
+        grown.extend_from_slice(&self.bytes);
+        zeroize::Zeroize::zeroize(&mut self.bytes);
+        self.bytes = grown;
+    }
     /// Empty writer.
     pub fn new() -> Self {
         Self::default()
@@ -77,6 +116,7 @@ impl BitWriter {
             self.used = total;
             return;
         }
+        self.reserve(8);
         self.bytes.extend_from_slice(&self.word.to_le_bytes());
         // The bits of `value` above the 64 - used that fitted, none when it started a word.
         self.word = if used == 0 { 0 } else { value >> (64 - used) };
@@ -97,6 +137,7 @@ impl BitWriter {
             return 0;
         }
         count -= free;
+        self.reserve(8);
         self.bytes.extend_from_slice(&self.word.to_le_bytes());
         self.word = 0;
         self.used = (count % 64) as u32;
@@ -104,6 +145,7 @@ impl BitWriter {
     }
     /// Append `count` zero bytes, which [`BitWriter::zero_run`] returned.
     fn zero_bytes(&mut self, count: u64) {
+        self.reserve(count as usize);
         self.bytes.resize(self.bytes.len() + count as usize, 0);
     }
     /// The number of bits written so far.
@@ -217,21 +259,24 @@ impl BitWriter {
     }
     /// The written bits as bytes, with no end bit: the serialization of a message of
     /// fixed-width fields. Fails with [`Error::Encoding`] unless the bits fill whole bytes.
-    pub fn into_bytes(self) -> Result<Vec<u8>, Error> {
+    pub fn into_bytes(mut self) -> Result<Vec<u8>, Error> {
         if !self.used.is_multiple_of(8) {
             return Err(Error::Encoding);
         }
-        let mut bytes = self.bytes;
-        bytes.extend_from_slice(&self.word.to_le_bytes()[..(self.used / 8) as usize]);
+        let used = (self.used / 8) as usize;
+        self.reserve(used);
+        let mut bytes = core::mem::take(&mut self.bytes);
+        bytes.extend_from_slice(&self.word.to_le_bytes()[..used]);
         Ok(bytes)
     }
     /// Append the mandatory one bit and zero padding to the byte boundary.
     pub fn finish(mut self) -> Vec<u8> {
         self.bit(true);
         let used = self.used.div_ceil(8) as usize;
-        self.bytes
-            .extend_from_slice(&self.word.to_le_bytes()[..used]);
-        self.bytes
+        self.reserve(used);
+        let mut bytes = core::mem::take(&mut self.bytes);
+        bytes.extend_from_slice(&self.word.to_le_bytes()[..used]);
+        bytes
     }
 }
 impl CodeWriter for BitWriter {

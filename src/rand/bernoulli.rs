@@ -62,6 +62,45 @@
 //! whether a decision is right. Five terms leave it below $`2^{44}`$ on the sampler's inputs,
 //! so the exact test runs for fewer than $`2^{-19}`$ of them, and the series costs less than
 //! the 13 terms that kept it below $`2^{12}`$.
+//!
+//! **In constant time.** The work above depends on the candidate (the number of squarings),
+//! and so does whether the exact test runs: the window $`[2L-1,2U]`$ sits where the cutoff
+//! is, so given the trial's outcome, which the sampler's loop shows, its frequency depends on
+//! the candidate. With the feature `constant-time`, [`decide_ct`] takes the decision from the
+//! top 128 bits $`H`$ of $`V`$ (bytes 8 to 23) and an enclosure $`L\le2^{127}e^{-x}\le U`$
+//! from [`exp_bounds_ct`], by the same rule one scale up: it accepts when $`H+2\le2L`$ and
+//! rejects when $`H\ge2U+1`$. The argument of the decision above, with $`2^{64}`$ in place of
+//! $`2^{128}`$, shows these are the exact test's decisions whenever $`|C-2^{192}e^{-x}|<
+//! 2^{64}`$, which the bound of 12286 gives. The window has $`2(U-L)+2<2^{19}`$ of the
+//! $`2^{128}`$ values of $`H`$, so the exact test runs with probability below $`2^{-109}`$ per
+//! candidate: the time of a trial does not depend on its candidate, except with that
+//! probability. Outputs and the bytes read stay those of the exact sampler. The enclosure, by
+//! construction, with every step rounding towards the side of its bound:
+//! 1. $`W=(a-v)(a+v)`$ exactly, and $`Z^\pm`$, the floor and ceiling of $`W2^{123}/4^t`$, in
+//!    range when $`W<32\cdot4^t`$ ($`x<6.66`$, above the sampler's 6.09).
+//! 2. $`Y^-=\lfloor Z^-K^-/2^{135}\rfloor\le2^{116}x\le\lceil Z^+K^+/2^{135}\rceil=Y^+`$
+//!    with $`K^-=\lfloor200\cdot2^{128}/961\rfloor`$ and $`K^+=K^-+1`$, so $`y=x/2^{12}`$
+//!    lies in $`[Y^-,Y^+]/2^{128}`$, $`y<2^{-9.26}`$ and $`Y^+-Y^-\le2`$.
+//! 3. Terms in two chains, the even and the odd ones: $`D_0=2^{127}`$,
+//!    $`D_1=\lfloor Y^-/2\rfloor`$ and $`D_k=\lfloor D_{k-2}Q_k/2^{128}\rfloor`$ for
+//!    $`2\le k\le11`$, with $`Q_k=\lfloor SR_k/2^{128}\rfloor`$,
+//!    $`S=\lfloor(Y^-)^2/2^{128}\rfloor`$ and $`R_k=\lfloor2^{128}/(k(k-1))\rfloor`$. At
+//!    $`y^-=Y^-/2^{128}`$, $`(y^-)^2/(k(k-1))\cdot2^{128}-3<Q_k\le(y^-)^2/(k(k-1))\cdot2^{128}`$,
+//!    so $`\varepsilon_k=2^{127}t_k-D_k`$ satisfies $`0\le\varepsilon_k<\varepsilon_{k-2}
+//!    (y^-)^2/(k(k-1))+2.5`$ and $`\varepsilon_k<2.51`$, and $`D_{11}=0`$.
+//! 4. As in step 4 above, with a slack of 16 for six terms: $`U_y=\sum_{k\le10}(-1)^kD_k+16
+//!    \ge2^{127}e^{-y}`$ and $`L_y=\sum_{k\le11}(-1)^kD_k-16-\lceil(Y^+-Y^-)/2\rceil\le
+//!    2^{127}e^{-y}`$, of width $`w=U_y-L_y\le33`$.
+//! 5. Twelve squarings $`L\gets\lfloor L^2/2^{127}\rfloor`$, and $`U=L+2^{12}(w+3)`$: the
+//!    squarings $`\lceil U^2/2^{127}\rceil`$ of the upper bound, which need not run, would
+//!    give a width $`w'\le2w+3`$ at each step, as $`(U^2-L^2)/2^{127}+2\le2w+w^2/2^{127}+2`$
+//!    for a value at most $`2^{127}`$. So $`U-L<2^{18}`$.
+//!
+//! These are products of 64-bit halves, sums, shifts and comparisons turned into masks, with
+//! no branch but the tests of $`t`$ and of the range (which every input of the sampler is
+//! in). Tests check the result on every input of the sampler for $`t\le9`$ and on others up
+//! to $`t=100`$: the exact cutoff within $`2^{23}`$ of the enclosure and a width below
+//! $`2^{18}`$.
 
 /// $`\lfloor200\cdot2^{64}/961\rfloor`$; 961 does not divide $`200\cdot2^{64}`$.
 const K_LOW: u128 = (200 << 64) / 961;
@@ -70,6 +109,132 @@ const K_HIGH: u128 = K_LOW + 1;
 const TERMS: u64 = 5;
 /// $`2\cdot\lceil(\mathrm{TERMS}+1)/2\rceil`$: the rounding slack of the partial sums.
 const SLACK: u128 = 6;
+
+/// The squarings of [`cutoff_bounds_ct`], always all of them: $`y=x/2^{12}`$.
+const SQUARINGS: u32 = 12;
+/// The Taylor terms of [`cutoff_bounds_ct`], odd so that the partial sums bracket the
+/// exponential.
+const CT_TERMS: usize = 11;
+/// The rounding slack of each partial sum of [`exp_bounds_ct`]: at most six terms, each below
+/// the exact one by less than 2.51.
+const CT_SLACK: u128 = 16;
+/// $`\lfloor200\cdot2^{128}/961\rfloor`$, by long division in two steps.
+const K128_LOW: u128 = {
+    let n = 200u128 << 64;
+    ((n / 961) << 64) + (((n % 961) << 64) / 961)
+};
+const K128_HIGH: u128 = K128_LOW + 1;
+/// $`\lfloor2^{128}/(k(k-1))\rfloor`$ for $`2\le k\le`$ [`CT_TERMS`].
+const RECIPROCALS: [u128; CT_TERMS + 1] = {
+    let mut r = [0u128; CT_TERMS + 1];
+    let mut k = 2;
+    while k <= CT_TERMS {
+        let d = (k * (k - 1)) as u128;
+        r[k] = u128::MAX / d + (u128::MAX % d == d - 1) as u128;
+        k += 1;
+    }
+    r
+};
+
+/// The full product of two 128-bit integers, `(low, high)`, from four products of 64-bit
+/// halves.
+#[inline(always)]
+fn mul_wide(a: u128, b: u128) -> (u128, u128) {
+    const LOW: u128 = u64::MAX as u128;
+    let (a0, a1) = (a & LOW, a >> 64);
+    let (b0, b1) = (b & LOW, b >> 64);
+    let (p00, p01, p10, p11) = (a0 * b0, a0 * b1, a1 * b0, a1 * b1);
+    let mid = (p00 >> 64) + (p01 & LOW) + (p10 & LOW);
+    (
+        (p00 & LOW) | (mid << 64),
+        p11 + (p01 >> 64) + (p10 >> 64) + (mid >> 64),
+    )
+}
+
+/// $`\lfloor ab/2^{128}\rfloor`$.
+#[inline(always)]
+fn mul_hi(a: u128, b: u128) -> u128 {
+    mul_wide(a, b).1
+}
+
+/// [`decide`] in constant time (the feature `constant-time`), from the top 128 bits `top` of the
+/// uniform value and the enclosure of [`exp_bounds_ct`]: `Some(V < C)` unless `top` falls in a
+/// window of fewer than $`2^{19}`$ of its $`2^{128}`$ values, or the inputs leave the range. No
+/// branch on the inputs before the result. See the module documentation.
+pub(crate) fn decide_ct(a: u128, v: u128, t: u32, top: u128) -> Option<bool> {
+    let [lower, upper] = exp_bounds_ct(a, v, t)?;
+    // H + 2 <= 2L, where 0 < L < 2^127.
+    let accept = (lower != 0) & (top < (lower << 1).wrapping_sub(1));
+    // H >= 2U + 1, never when 2U + 1 >= 2^128.
+    let reject = (upper >> 127 == 0) & (top > upper << 1);
+    (accept | reject).then_some(accept)
+}
+
+/// $`[L,U]`$ with $`L\le2^{127}\exp(-200(a-v)(a+v)/(961\cdot4^t))\le U`$, $`0<L<2^{127}`$
+/// and $`U-L<2^{18}`$, in a fixed sequence of operations, or `None` when $`(a-v)(a+v)\ge
+/// 32\cdot4^t`$ (an exponent of 6.66 or more, the sampler's stay below 6.09), $`a<v`$ or
+/// $`a+v\ge2^{128}`$, decided once, at the end.
+pub(crate) fn exp_bounds_ct(a: u128, v: u128, t: u32) -> Option<[u128; 2]> {
+    if t > super::MAX_LOG_SIGMA {
+        return None;
+    }
+    let (y_low, y_high, valid) = y_bounds_ct(a, v, t);
+    // Terms at y_low in two chains, the even and the odd ones, each term from the one two
+    // before it and y^2 / (k (k - 1)), whose products do not depend on each other.
+    let square = mul_hi(y_low, y_low);
+    let mut terms = [0u128; CT_TERMS + 1];
+    terms[0] = 1 << 127;
+    terms[1] = y_low >> 1;
+    for k in 2..=CT_TERMS {
+        terms[k] = mul_hi(terms[k - 2], mul_hi(square, RECIPROCALS[k]));
+    }
+    let even: u128 = terms.iter().step_by(2).sum();
+    let odd: u128 = terms.iter().skip(1).step_by(2).sum();
+    let sum = even - odd;
+    let lipschitz = (y_high - y_low).div_ceil(2);
+    let mut lower = sum - CT_SLACK - lipschitz;
+    let width = terms[CT_TERMS] + 2 * CT_SLACK + lipschitz;
+    for _ in 0..SQUARINGS {
+        let (low, high) = mul_wide(lower, lower);
+        lower = (high << 1) | (low >> 127);
+    }
+    let upper = lower + ((width + 3) << SQUARINGS);
+    valid.then_some([lower, upper])
+}
+
+/// $`Y^-\le2^{116}x\le Y^+`$ with $`Y^+-Y^-\le2`$, and whether the inputs are in range
+/// ($`a\ge v`$, $`a+v<2^{128}`$ and $`(a-v)(a+v)<32\cdot4^t`$, so $`x<6.66`$). Out of range,
+/// both bounds are 0. No branch on `a` or `v`.
+#[inline]
+fn y_bounds_ct(a: u128, v: u128, t: u32) -> (u128, u128, bool) {
+    let m = a.wrapping_sub(v);
+    let (s, carry) = a.overflowing_add(v);
+    let mut valid = (a >= v) & !carry;
+    let (w_low, w_high) = mul_wide(m, s);
+    // Z = W 2^123 / 4^t, below 2^128 in range. t is public.
+    let twice = 2 * t;
+    let (z_low, z_high) = if twice <= 123 {
+        valid &= (w_high == 0) & (w_low >> (twice + 5) == 0);
+        let z = w_low << (123 - twice);
+        (z, z)
+    } else {
+        let shift = twice - 123;
+        valid &= w_high >> shift == 0;
+        let z = (w_low >> shift) | (w_high << (128 - shift));
+        let inexact = w_low & ((1u128 << shift) - 1) != 0;
+        let (z_up, overflow) = z.overflowing_add(u128::from(inexact));
+        valid &= !overflow;
+        (z, z_up)
+    };
+    let keep = 0u128.wrapping_sub(u128::from(valid));
+    let (z_low, z_high) = (z_low & keep, z_high & keep);
+    // Y = Z K / 2^135 with K = 200 2^128 / 961.
+    let (_, high) = mul_wide(z_low, K128_LOW);
+    let y_low = high >> 7;
+    let (low, high) = mul_wide(z_high, K128_HIGH);
+    let y_high = (high >> 7) + u128::from(((high & 127) | low) != 0);
+    (y_low, y_high, valid)
+}
 
 /// `Some(V < C)` when the top word `high` of the uniform value decides the exact test, `None`
 /// otherwise; for `a >= v`, the operands of the sampler. See the module documentation.

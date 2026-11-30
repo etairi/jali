@@ -332,6 +332,7 @@ pub(crate) fn prove_seeded(
     context: &[u8],
     seed: &Secret<[u8; 32]>,
 ) -> Result<EvalProof, Error> {
+    let _dit = crate::ct::dit();
     let transcript = transcript(scheme, commitment, eqs, evals, context)?;
     Ok(prove_in(
         scheme,

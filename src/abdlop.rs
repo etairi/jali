@@ -330,6 +330,15 @@ pub(crate) fn sub(a: &PolyVec, b: &PolyVec) -> Result<PolyVec, Error> {
 /// $`(a_ib)_i`$, the values of `a_i.mul(b)`: `b` classified once and, if general, transformed
 /// once, and each general $`a_i`$ transformed once.
 pub(crate) fn scale(a: &PolyVec, b: &Poly) -> Result<PolyVec, Error> {
+    scale_with::<false>(a, b)
+}
+/// [`scale`] for a vector `a` that may be secret and a public `b`: with the feature
+/// `constant-time` the entries of `a` are not classified ([`Shape::of_secret`]), with the same
+/// values.
+pub(crate) fn scale_secret(a: &PolyVec, b: &Poly) -> Result<PolyVec, Error> {
+    scale_with::<true>(a, b)
+}
+fn scale_with<const SECRET: bool>(a: &PolyVec, b: &Poly) -> Result<PolyVec, Error> {
     if b.ring() != a.ring() {
         return Err(Error::RingMismatch);
     }
@@ -340,7 +349,7 @@ pub(crate) fn scale(a: &PolyVec, b: &Poly) -> Result<PolyVec, Error> {
             Term::Cheap(shape) => {
                 shape.add_product_to(&mut out, x)?;
             }
-            Term::General(b_ntt) => match Shape::of(x) {
+            Term::General(b_ntt) => match Shape::of_maybe_secret::<SECRET>(x) {
                 Shape::General => return x.to_ntt().product(b_ntt)?.reduce(),
                 cheap => {
                     cheap.add_product_to(&mut out, b)?;
@@ -540,10 +549,13 @@ impl Abdlop {
         }
         let s21 = part(&s2, 0, self.a2.cols())?;
         let s22 = part(&s2, self.a2.cols(), s2.len())?;
-        let ta = add(&add(&self.a1.mul(&s1)?, &self.a2.mul(&s21)?)?, &s22)?;
+        let ta = add(
+            &add(&self.a1.mul_secret(&s1)?, &self.a2.mul_secret(&s21)?)?,
+            &s22,
+        )?;
         let commitment = Commitment {
             t_a: map(&ta, |x| self.compression.power2round(x).0)?,
-            t_b: add(&self.b.mul(&s21)?, &m)?,
+            t_b: add(&self.b.mul_secret(&s21)?, &m)?,
         };
         let low = map(&ta, |x| {
             self.ring.reduce_i256(&self.compression.power2round(x).1)
@@ -600,6 +612,7 @@ impl Abdlop {
         key: &[u8; 32],
         word: u32,
     ) -> Result<(Commitment, Opening), Error> {
+        let _dit = crate::ct::dit();
         let entries = (0..self.parameters.m2)
             .map(|i| {
                 Poly::new(
@@ -846,6 +859,7 @@ impl Abdlop {
         context: &[u8],
         seed: &Secret<[u8; 32]>,
     ) -> Result<OpeningProof, Error> {
+        let _dit = crate::ct::dit();
         let transcript = self.opening_transcript(commitment, context)?;
         let (proof, ()) = self.prove_core(
             commitment,
@@ -1092,7 +1106,10 @@ impl Abdlop {
         }
         let y21 = part(&y2, 0, self.a2.cols())?;
         let y22 = part(&y2, self.a2.cols(), y2.len())?;
-        let w = add(&add(&self.a1.mul(&y1)?, &self.a2.mul(&y21)?)?, &y22)?;
+        let w = add(
+            &add(&self.a1.mul_secret(&y1)?, &self.a2.mul_secret(&y21)?)?,
+            &y22,
+        )?;
         let w1 = map(&w, |x| self.compression.decompose(x).0)?;
         let w0 = map(&w, |x| {
             self.ring.reduce_i256(&self.compression.decompose(x).1)
@@ -1116,8 +1133,8 @@ impl Abdlop {
         if abandon.requested() {
             return Ok(None);
         }
-        let v1 = scale(&opening.s1, &c)?;
-        let v2 = scale(&opening.s2, &c)?;
+        let v1 = scale_secret(&opening.s1, &c)?;
+        let v2 = scale_secret(&opening.s2, &c)?;
         let z1 = add(&y1, &v1)?;
         let z2 = add(&y2, &v2)?;
         let mut keep = true;
@@ -1138,7 +1155,7 @@ impl Abdlop {
         let z22 = sub(
             &sub(
                 &part(&z2, self.a2.cols(), z2.len())?,
-                &scale(&opening.low, &c)?,
+                &scale_secret(&opening.low, &c)?,
             )?,
             &w0,
         )?;

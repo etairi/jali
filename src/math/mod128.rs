@@ -32,20 +32,20 @@ pub(crate) fn mul_wide(a: u128, b: u128) -> (u128, u128) {
 pub(crate) fn shoup_mul128(x: u128, w: u128, w_shoup: u128, q: u128) -> u128 {
     let k = mul_wide(x, w_shoup).1;
     let r = x.wrapping_mul(w).wrapping_sub(k.wrapping_mul(q));
-    if r >= q { r - q } else { r }
+    crate::ct::csub(r, q)
 }
 
 /// $`(a+b)\bmod q`$ for $`a,b<q<2^{127}`$.
 #[inline(always)]
 pub(crate) fn add_mod128(a: u128, b: u128, q: u128) -> u128 {
     let s = a + b;
-    if s >= q { s - q } else { s }
+    crate::ct::csub(s, q)
 }
 
 /// $`(a-b)\bmod q`$ for $`a,b<q`$.
 #[inline(always)]
 pub(crate) fn sub_mod128(a: u128, b: u128, q: u128) -> u128 {
-    if a >= b { a - b } else { a + (q - b) }
+    crate::ct::sub_mod(a, b, q)
 }
 
 /// A modulus $`2^{63}\le q<2^{126}`$ with the constants of its Barrett products and of its
@@ -110,14 +110,8 @@ impl Mod128 {
         let q1 = (low >> (s - 1)) | (high << (129 - s));
         let (plow, phigh) = mul_wide(q1, self.mu);
         let qhat = (plow >> (s + 1)) | (phigh << (127 - s));
-        let mut r = low.wrapping_sub(qhat.wrapping_mul(self.q));
-        if r >= self.q {
-            r -= self.q;
-        }
-        if r >= self.q {
-            r -= self.q;
-        }
-        r
+        let r = low.wrapping_sub(qhat.wrapping_mul(self.q));
+        crate::ct::csub(crate::ct::csub(r, self.q), self.q)
     }
     /// $`ab\bmod q`$ for $`a,b<q`$.
     #[inline(always)]

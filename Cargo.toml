@@ -1,6 +1,6 @@
 [package]
 name = "jali"
-version = "0.3.5"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -30,10 +30,15 @@ include = [
 ]
 
 [dependencies]
-aes = { version = "0.9", features = ["zeroize"] }
-ctr = { version = "0.10", features = ["zeroize"] }
+# Their feature `zeroize` wipes the key schedule and the counter on drop: this crate's feature
+# `zeroize` turns it on.
+aes = "0.9"
+ctr = "0.10"
 keccak = "0.2"
 # 0.7.10 or later: 0.7.0 to 0.7.8 are yanked, and 0.7.6 fixed carry and timing bugs.
+# Conditional moves the compiler cannot turn into branches (module `ct`, feature
+# `constant-time`), already a dependency of crypto-bigint's `ctutils`.
+cmov = "0.5.4"
 crypto-bigint = { version = "0.7.10", features = ["zeroize"] }
 crypto-primes = { version = "0.7", default-features = false }
 zeroize = { version = "1.9", features = ["derive"] }
@@ -42,6 +47,9 @@ thiserror = "2"
 serde = { version = "1.0.185", features = ["derive"], optional = true }
 serde_json = { version = "1.0.100", optional = true }
 rayon = { version = "1.3", optional = true }
+# Arm's data-independent timing (DIT) around the provers and the commitment, with the feature
+# `constant-time`: a guard that sets it where the processor has it and restores it after.
+side-channel-toolkit = { version = "0.1", optional = true, default-features = false, features = ["std"] }
 
 [dev-dependencies]
 hex = "0.4"
@@ -56,7 +64,20 @@ criterion = "0.8"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 
 [features]
-default = ["simd"]
+default = ["simd", "zeroize"]
+# Off by default, since it costs time: turn it on wherever someone who must not learn the
+# witness may time the prover (README, "Constant time"). The measures against timing side
+# channels that cost time: the constant-time Gaussian sampler (a scan of the whole table, the
+# Bernoulli test with a fixed amount of work), the constant-time exponential of the rejection
+# tests, the arithmetic's conditional moves and reciprocal reductions, and Arm's DIT around the
+# provers. Without it these run in variable time, with the same proofs. The measures that cost
+# nothing are not behind it.
+constant-time = ["dep:side-channel-toolkit"]
+# The wiping of secrets that happens by itself: on drop (coefficients, residues, sponge and PRG
+# states, sampler buffers, the key schedule of AES) and of the scratch buffers of an operation.
+# Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe
+# either way.
+zeroize = ["aes/zeroize", "ctr/zeroize"]
 serde = ["dep:serde", "dep:serde_json"]
 test-utils = []
 parallel = ["dep:rayon"]

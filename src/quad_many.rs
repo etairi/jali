@@ -104,6 +104,7 @@ pub(crate) fn prove_seeded(
     context: &[u8],
     seed: &Secret<[u8; 32]>,
 ) -> Result<QuadProof, Error> {
+    let _dit = crate::ct::dit();
     let transcript = transcript(scheme, commitment, equations, context)?;
     Ok(prove_in(
         scheme, commitment, opening, equations, transcript, seed, None,

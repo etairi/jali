@@ -7,14 +7,88 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
 ## Implementation
 
 - **Not audited.** Neither the code nor the parameters have had an independent review.
-- **Variable time.** Arithmetic, sampling, rejection and decoding run in variable time, so
-  timing and memory access may depend on secret values. There is no constant-time guarantee.
+- **Constant time on secrets, with the feature `constant-time`, as far as checked.** The
+  prover's work on the witness, the masks and the values derived from them takes no branch and
+  no memory access that depends on them: the Gaussian sampler and the rejection tests
+  ([Gaussian sampling](#gaussian-sampling)), the products with secret polynomials, the modular
+  arithmetic and the transforms, and the witness mapping (the next item). Not covered: the
+  decoding and the verifier, which see public data, the statement compiler, LaBRADOR, which is
+  not zero-knowledge here, the number of rejected attempts, which rejection sampling makes
+  independent of the witness, the checks of an invalid witness, which end in an error, and the
+  compression of the commitment (Power2Round, Decompose and the hints), whose inputs are values
+  that an uncompressed proof sends: the low part of the commitment, and the response to its
+  randomness of an attempt that passed the rejection tests. Moduli of $`2^{64}`$ or more and the
+  transcript were not audited line by line, beyond the run of the next item. A dudect screen of the sampler found no dependence
+  on the candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature all of
+  this runs in variable time.
+- **Checked under Memcheck.** Proofs of an application, at moduli from $`2^{45}`$ to $`2^{69}`$,
+  ran under Valgrind's Memcheck with their witnesses, masks, seeds and randomness marked
+  undefined, the method of ctgrind (x86-64, rustc 1.100, 2026-11-28). The crate marks nothing
+  public, so Memcheck also reports the values that a transcript makes public: the challenges and
+  what is computed from them, the commitments and the statements built from them, the encoding
+  of a proof and the prover's own check of it. Its other reports are the decisions and the
+  checks above, checks that every valid witness passes the same way (overflows, ranges, the
+  norms of a witness and their verdicts), and addresses that it holds undefined while the code
+  walks vectors of public dimensions. A first run found branches on secrets, fixed since with
+  the same outputs: the CRT reconstruction compared the digits of a centred value from the top
+  until one differed and selected the value by a branch, on every coefficient of a product, the
+  products with secret polynomials included, and the maxima that the prover takes of its
+  witness and its commitment randomness (`Poly::norm_infinity`, the projections of the range
+  proofs) compiled to branches. The reduction of 256-bit values (a shortcut below the modulus)
+  and the centred 256-bit representatives (a branch on the sign), which a witness mapped between
+  rings of different moduli would reach, were fixed with them. On AArch64, where Memcheck did not
+  run, the assembly of these sites was read instead (rustc 1.100.1 on an Apple M4, 2026-11-29,
+  the emitted functions that hold them: the reconstructions of `rns` and `WideCrt`,
+  `Poly::norm_infinity`, the range proofs' projections): the digit comparison, the selections
+  and the maxima compile to `csel`, `cset` and masks, and their branches are on lengths, loop
+  counters and the ring's kind. That reading found the same shortcut below $`2^{64}`$ in the
+  squared norm of polynomials modulo $`2^{128}`$ or more as in the smaller ones, fixed since.
 - **Zeroization is best effort.** Owned polynomial, transform, witness and random-state buffers
-  are wiped on drop, and so are seeds, once received, and the keys derived from them.
-  `Zeroize::zeroize` wipes a `Poly`, a `PolyVec` or an `abdlop::Opening` on request. The caller's
-  own copy of a seed is the caller's to wipe: `Compiled::prove_bytes_with_seed_ref` and
+  are wiped on drop, and so are seeds, once received, and the keys derived from them, with the
+  feature `zeroize` (on by default). Without it nothing is wiped by itself, and explicit calls of
+  `Zeroize::zeroize` (implemented for `Poly`, `PolyVec` and `abdlop::Opening`) and the
+  `Zeroizing` buffers that the API returns still wipe. The caller's own copy of a seed is the
+  caller's to wipe: `Compiled::prove_bytes_with_seed_ref` and
   `Compiled::prove_extractable_bytes_with_seed_ref` read it by reference, so that no copy of it
-  is passed by value. Integer copies and compiler-generated temporaries may remain on the stack.
+  is passed by value. The bit writer, which serializes the messages of attempts that may be
+  rejected, wipes its buffer on drop and the old buffer when it grows, and the prover wipes
+  those serializations once absorbed. Integer copies and compiler-generated temporaries may
+  remain on the stack.
+- **The feature `constant-time`** (off by default) turns on the measures against timing side
+  channels that cost time, with the same outputs, so the same proofs, as without it:
+  - the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from
+    128 bits of the uniform value in a fixed sequence of operations, and the rejection tests
+    compute their exponential in a fixed number of steps.
+  - a product with a secret polynomial always takes the transformed path, instead of the
+    cheaper one that the shape of the operand (zero, a scalar, a monomial) would choose, and no
+    zero operand is skipped.
+  - the witness mapping's integer evaluations take the path that public bounds from the norms
+    of the variables choose, not the witness's magnitudes, and multiply without skipping zero
+    coefficients.
+  - the conditional subtractions and selections of the arithmetic (transforms, residues,
+    Barrett and Shoup reductions, centring) are conditional moves of the `cmov` crate on x86,
+    where the compiler had turned the plain ones of the scalar transform into branches (rustc
+    1.100, an AMD EPYC without AVX-512). On AArch64 they stay plain comparisons, which compile
+    to `csel` in the checked assembly, since the crate's inline `csel` made proofs about 20 %
+    slower there. That assembly is checked again when the toolchain changes.
+  - signed values and products modulo $`q<2^{64}`$ are reduced by a reciprocal, without a
+    division instruction, whose time depends on its operands on most processors.
+  - the provers and the commitment run with Arm's data-independent timing (DIT) set, through
+    side-channel-toolkit's guard, and so does each of their tasks on rayon's threads with the
+    feature `parallel`. The architecture promises that the time of the arithmetic, the
+    conditional selects and the loads and stores does not depend on their data only while DIT
+    is set, and on Apple's M3 DIT also turned off the data memory-dependent prefetcher in the
+    measurements of the GoFetch authors (USENIX Security 2024). On processors without DIT the
+    guard does nothing.
+
+  On an Apple M4 the feature makes the sampler about twice as slow and proofs 20 % to 46 %
+  slower: 20 % for the plain proof of the example `extractable`, 35 % for its extractable
+  proof and 46 % for the example `possession` (medians of three interleaved rounds at load 5
+  to 9). Of these, 4 to 5 points are DIT, and 2 to 5 the remainder that the reduction of a
+  256-bit value takes for every value. The measures that cost nothing are on in every build: masks for the sign
+  and the absolute values of a candidate of the sampler, rejection tests that compare without
+  a branch on a secret and decide once, and the CRT reconstruction's comparison of every digit
+  (no difference measured on the M4).
 - **No `unsafe` code** (`#![forbid(unsafe_code)]`) and no C dependencies in the library, except
   with the `simd` feature (on by default) on x86-64, and `default-features = false` compiles
   none. There the module `simd` calls AVX-512 intrinsics, its loads and stores in `unsafe`
@@ -105,6 +179,28 @@ $`t\le3`$, over every offset and candidate with the actual tables and cutoffs, g
 of $`2^{-253.3}`$ ($`t=0`$) and $`2^{-191.4}`$ to $`2^{-191.8}`$ ($`t=1`$ to 3) from
 $`D_{\mathbb Z,\sigma}`$. The previous sampler, with a 128-bit table of width 1.55 at every
 $`t`$, had a relative normalizer error of $`2^{-67.4}`$, or $`2^{-60.9}`$ for $`M=2^{14}`$.
+
+**Timing.** With the feature `constant-time` the time of a candidate does not depend on it: the
+table scans compare every entry, by borrow chains and without an early stop, the sign and the
+absolute values go through masks, and the Bernoulli test runs a fixed sequence of integer
+operations, an enclosure of $`2^{127}e^{-x}`$ from twelve squarings of an eleven-term Taylor sum,
+then two comparisons with the top 128 bits of the uniform value (`rand::bernoulli`). Its
+decisions are those of the exact test, which runs only when those bits fall in a window of fewer
+than $`2^{19}`$ of their $`2^{128}`$ values, with probability below $`2^{-109}`$ per candidate.
+The time of a draw shows how many candidates it took, which rejection sampling makes independent
+of the output. Without the feature the scans stop at the first entry below the table value, and
+the Bernoulli test's squarings and its exact test (for fewer than $`2^{-19}`$ of the candidates,
+at a rate that, given the outcome of the trial, depends on the candidate) make the time depend on
+the sample.
+
+On Arm, the architecture promises instructions whose time does not depend on their data only
+with DIT (FEAT_DIT) set, and Jali does not set it. A dudect screen of the sampler on an Apple M4,
+64 coefficients per call with a fixed candidate against random ones, found a small dependence
+without DIT (largest $`|t|`$ between 4 and 12 over four runs of 10,000 measurements per class,
+mean differences of at most about 1.2 ns per coefficient) and none with DIT set (at most 3.3), and none either way for the
+table scans and the Bernoulli test's enclosure screened alone. A screen is evidence, not proof.
+So the caller sets DIT on every thread that proves, the workers of the feature `parallel`
+included.
 
 These figures concern the masks; the next section adds the rejection steps.
 

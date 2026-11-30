@@ -446,8 +446,9 @@ fn norms_are_exact_below_2_256_and_saturate_above() {
     // Two such coefficients sum to above 2^256.
     let two = below.add(&below.rotate(1)).unwrap();
     assert_eq!(two.norm_squared(), U256::MAX);
-    // Squares of magnitudes below 2^64 are taken in u128: magnitudes on either side of 2^64
-    // and of 2^65, of either sign, alone and summed in one polynomial.
+    // Squares of magnitudes below 2^64 are taken in u128 without the feature `constant-time` and
+    // in 256 bits with it: magnitudes on either side of 2^64 and of 2^65, of either sign, alone
+    // and summed in one polynomial.
     let mut all = Poly::zero(ring.clone());
     let mut sum = BigInt::from(0);
     for (i, m) in [u128::from(u64::MAX), 1 << 64, (1 << 65) - 1, 1 << 65]

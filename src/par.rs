@@ -23,7 +23,15 @@ pub(crate) fn map_min<T: Send>(
     #[cfg(feature = "parallel")]
     if n >= min.max(2) {
         use rayon::prelude::*;
-        return (0..n).into_par_iter().map(f).collect();
+        // DIT belongs to a thread: each task sets it on the thread that runs it, with the
+        // feature `constant-time`, since a guard of the caller does not reach rayon's threads.
+        return (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let _dit = crate::ct::dit();
+                f(i)
+            })
+            .collect();
     }
     let _ = min;
     (0..n).map(f).collect()
@@ -69,7 +77,10 @@ pub(crate) fn try_for_each_min<T: Send>(
         use rayon::prelude::*;
         return items
             .into_par_iter()
-            .map(f)
+            .map(|item| {
+                let _dit = crate::ct::dit();
+                f(item)
+            })
             .collect::<Vec<_>>()
             .into_iter()
             .collect();
