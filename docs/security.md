@@ -67,7 +67,16 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   M4) the same loop without the fix compiles to `cmp`, `csel` and `cset`, with no branch on the
   value. The same run marked public whether a squared norm fits 64 bits and whether a carry divides,
   verdicts of the checks of a witness, and whether a value reaches the modulus in the reduction of
-  `Poly::new` modulo $`q\ge2^{64}`$, which the values of a valid proof never do.
+  `Poly::new` modulo $`q\ge2^{64}`$, which the values of a valid proof never do. Memcheck then ran
+  on AArch64 Linux in CI (2026-12-01) and found what the reading of the M4's assembly had not: for
+  the generic AArch64 target the compiler turned the plain conditional subtractions of the scalar
+  NTT's reductions and butterflies into branches on the transformed coefficients of secret
+  polynomials, and the `if` that chose the secret signs of the toolbox's range masks into a branch.
+  With the feature `constant-time` the selections now go through the `cmov` crate's `csel` on
+  AArch64 as through its `cmov` on x86-64 (`src/ct.rs`), the signs are computed, and the check
+  passes on both targets. On an Apple M4 the `csel` path makes proofs 6 % to 12 % slower than the
+  plain comparisons, which compiled to `csel` there (the measure with the feature `constant-time`,
+  below).
 - **Zeroization is best effort.** Owned polynomial, transform, witness and random-state buffers
   are wiped on drop, and so are seeds, once received, and the keys derived from them, with the
   feature `zeroize` (on by default). Without it nothing is wiped by itself, and explicit calls of
@@ -91,11 +100,13 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
     of the variables choose, not the witness's magnitudes, and multiply without skipping zero
     coefficients.
   - the conditional subtractions and selections of the arithmetic (transforms, residues,
-    Barrett and Shoup reductions, centring) are conditional moves of the `cmov` crate on x86,
-    where the compiler had turned the plain ones of the scalar transform into branches (rustc
-    1.100, an AMD EPYC without AVX-512). On AArch64 they stay plain comparisons, which compile
-    to `csel` in the checked assembly, since the crate's inline `csel` made proofs about 20 %
-    slower there. That assembly is checked again when the toolchain changes.
+    Barrett and Shoup reductions, centring) are conditional moves of the `cmov` crate on x86
+    and AArch64, inline `cmov` and `csel` that the compiler cannot turn into branches. It had
+    turned the plain ones into branches on x86-64 (the scalar transform, rustc 1.100, an AMD
+    EPYC without AVX-512) and for the generic AArch64 target of a Linux build (the scalar
+    transform's reductions and butterflies, found by Memcheck in CI), while a build for an
+    Apple M4 had compiled them to `csel`. Before 0.4.1 they were plain comparisons on AArch64,
+    and the inline `csel` makes proofs 6 % to 12 % slower there.
   - signed values and products modulo $`q<2^{64}`$ are reduced by a reciprocal, without a
     division instruction, whose time depends on its operands on most processors.
   - the provers and the commitment run with Arm's data-independent timing (DIT) set, through
@@ -106,14 +117,15 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
     measurements of the GoFetch authors (USENIX Security 2024). On processors without DIT the
     guard does nothing.
 
-  On an Apple M4 the feature makes the sampler about twice as slow and proofs 20 % to 46 %
-  slower: 20 % for the plain proof of the example `extractable`, 35 % for its extractable
-  proof and 46 % for the example `possession` (medians of three interleaved rounds at load 5
-  to 9). Of these, 4 to 5 points are DIT, and 2 to 5 the remainder that the reduction of a
-  256-bit value takes for every value. The measures that cost nothing are on in every build: masks for the sign
-  and the absolute values of a candidate of the sampler, rejection tests that compare without
-  a branch on a secret and decide once, and the CRT reconstruction's comparison of every digit
-  (no difference measured on the M4).
+  On an Apple M4 the feature makes the sampler about twice as slow and proofs 33 % to 58 % slower:
+  33 % for the plain proof of the example `extractable`, 43 % for its extractable proof and 58 % for
+  the example `possession` (medians of nine interleaved rounds at load 3.8 to 3.9, rustc 1.100.1,
+  2026-11-30). In the same runs the feature of 0.4.0, with plain comparisons on AArch64, cost 19 %,
+  34 % and 48 %, as it had in three earlier rounds (20 %, 35 % and 46 %), of which 4 to 5 points
+  were DIT and 2 to 5 the remainder that the reduction of a 256-bit value takes for every value. The
+  measures that cost nothing are on in every build: masks for the sign and the absolute values of a
+  candidate of the sampler, rejection tests that compare without a branch on a secret and decide
+  once, and the CRT reconstruction's comparison of every digit (no difference measured on the M4).
 - **No `unsafe` code** (`#![forbid(unsafe_code)]`) and no C dependencies in the library, except
   with the `simd` feature (on by default) on x86-64, and `default-features = false` compiles
   none. There the module `simd` calls AVX-512 intrinsics, its loads and stores in `unsafe`

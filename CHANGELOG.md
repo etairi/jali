@@ -31,7 +31,8 @@ Proofs and transcripts are those of 0.4.0, in both modes and with every feature.
   `csel`, as they go through its `cmov` on x86-64. The secret signs of the toolbox's range masks
   were chosen by an `if`, which compiled to a branch there, and are computed now. The
   constant-time claim of 0.4.0 did not hold for these in generic AArch64 builds. Proofs do not
-  change.
+  change. With the feature, a proof on an Apple M4 takes 6 % to 12 % longer than with 0.4.0, and
+  33 % to 58 % longer than without the feature (`docs/security.md`).
 
 ### Changed
 
