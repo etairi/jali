@@ -55,6 +55,9 @@ jobs:
           - --features ctgrind,serde
           - --no-default-features --features ctgrind,serde,zeroize
     runs-on: ${{ matrix.os }}
+    env:
+      # line tables, so that a report names its source line
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
