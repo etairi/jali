@@ -1,23 +1,26 @@
 //! Conditional subtractions and selections on machine words, for the arithmetic of values that
 //! may be secret.
 //!
-//! On x86 and x86-64 with the feature `constant-time` they are conditional moves from the
-//! `cmov` crate, inline `cmov` instructions that the compiler cannot turn into branches: its
-//! cmov conversion turned the plain conditional subtractions of the scalar NTT into branches on
-//! the transformed coefficients (seen with rustc 1.100 on an AMD EPYC, without AVX-512).
-//! Elsewhere they are the plain comparisons, which the compiler compiles as it sees fit. On
-//! AArch64 these are `csel` instructions, without a branch, in the assembly of the NTT, the
-//! residues and the products checked with rustc 1.100, and the inline `csel` of the `cmov`
-//! crate made proofs about 20 % slower there, since the compiler can no longer schedule or
-//! vectorize across it. A compiler that turned them into branches would break this, so the
-//! assembly is checked again when the toolchain changes (`docs/security.md`).
+//! On x86, x86-64 and AArch64 with the feature `constant-time` they are conditional moves from
+//! the `cmov` crate, inline `cmov` and `csel` instructions that the compiler cannot turn into
+//! branches. On x86-64 its cmov conversion turned the plain conditional subtractions of the
+//! scalar NTT into branches on the transformed coefficients (rustc 1.100 on an AMD EPYC,
+//! without AVX-512). On AArch64 the plain comparisons compiled to `csel` in the assembly of an
+//! Apple M4 build, but to branches in a Linux build for the generic AArch64 target (rustc 1.100,
+//! Memcheck in CI, 2026-12-01): the conditional subtractions of the scalar NTT's reductions and
+//! butterflies. Elsewhere they are the plain comparisons, which the compiler compiles as it sees
+//! fit.
 
 use cmov::Cmov;
 
 /// Whether the selections go through the `cmov` crate.
 const CMOV: bool = cfg!(all(
     feature = "constant-time",
-    any(target_arch = "x86", target_arch = "x86_64")
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "aarch64"
+    )
 ));
 
 /// The words of the arithmetic: `u64` and `u128`.

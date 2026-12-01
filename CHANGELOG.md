@@ -23,6 +23,15 @@ Proofs and transcripts are those of 0.4.0, in both modes and with every feature.
   outputs. The constant-time claim of 0.4.0 did not hold for this loop in x86-64 code. On
   AArch64, rustc 1.100.1 compiles it without a branch. Found by Memcheck in an application's
   proofs (`docs/security.md`, "Checked under Memcheck").
+- On AArch64 the conditional subtractions and selections of the arithmetic were plain
+  comparisons, left to the compiler, which compiled them to `csel` for an Apple M4 but to
+  branches for the generic AArch64 target of a Linux build (rustc 1.100, Memcheck in CI): the
+  reductions and butterflies of the scalar NTT branched on the transformed coefficients of
+  secret polynomials. With the feature `constant-time` they now go through the `cmov` crate's
+  `csel`, as they go through its `cmov` on x86-64. The secret signs of the toolbox's range masks
+  were chosen by an `if`, which compiled to a branch there, and are computed now. The
+  constant-time claim of 0.4.0 did not hold for these in generic AArch64 builds. Proofs do not
+  change.
 
 ### Changed
 

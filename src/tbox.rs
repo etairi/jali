@@ -1305,8 +1305,10 @@ fn prove_rounds_mode(
         )?;
         let mut signs = [0u8; 1];
         random.fill(&mut signs)?;
-        let be = if signs[0] & 1 == 0 { 1 } else { -1 };
-        let bd = if signs[0] & 2 == 0 { 1 } else { -1 };
+        // The secret signs, 1 or -1, by arithmetic: as an `if`, they compiled to a branch on
+        // AArch64 (Memcheck in CI).
+        let be = 1 - 2 * i128::from(signs[0] & 1);
+        let bd = 1 - 2 * i128::from((signs[0] >> 1) & 1);
         let packed = Poly::constant(ring.clone(), be)
             .sub(&Poly::constant(ring.clone(), bd).rotate((p.degree / 2) as i64))?;
         let mut messages = m.entries().to_vec();
