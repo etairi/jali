@@ -3,6 +3,35 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
+## [0.4.1] - 2026-11-30
+
+Proofs and transcripts are those of 0.4.0, in both modes and with every feature.
+
+### Added
+
+- The feature `ctgrind` and `tests/ctgrind.rs`: Memcheck's constant-time check of the provers,
+  on three relations, one of them with the forms that the witness mapping writes in bits, which
+  passes with no report, with and without `simd` (`tools/ctgrind.sh`, a CI job on x86-64 and
+  AArch64 Linux). The crate marks public what the protocols reveal by design (`src/ct.rs`).
+
+### Fixed
+
+- On x86-64 the witness mapping branched on the witness: the compiler (rustc 1.100.0) turned the
+  selection of the greedy bits that it writes for a `Norm::LinfExact` block, and for the lower
+  bound of a `Norm::L2SquaredRange` block, into a branch on the remaining value, a coefficient
+  of the witness or its squared norm. The bit is now opaque to the compiler, with the same
+  outputs. The constant-time claim of 0.4.0 did not hold for this loop in x86-64 code. On
+  AArch64, rustc 1.100.1 compiles it without a branch. Found by Memcheck in an application's
+  proofs (`docs/security.md`, "Checked under Memcheck").
+
+### Changed
+
+- The checks of a witness, the squared norms and the moments of the rejection tests gather
+  their verdicts and overflows over every coefficient, comparisons of 256-bit secrets use
+  `ct_gt` and `ct_lt`, and the Gaussian sampler keeps whether its top bits decide apart from the
+  decision. Each went the same way for every valid witness (`docs/security.md`, "Checked under
+  Memcheck").
+
 ## [0.4.0] - 2026-11-30
 
 Proofs and transcripts are those of 0.3.5, in both modes and with every feature, with and

@@ -42,6 +42,25 @@ jobs:
       - run: cargo test --locked --all-features
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked --release --all-features
+  ctgrind:
+    # Memcheck's constant-time check of the provers (tests/ctgrind.rs, feature `ctgrind`): a
+    # relation in the plain mode and one in both modes, with the witnesses and the proof seeds
+    # marked secret. The crate marks public what the protocols reveal by design (src/ct.rs), so
+    # that any report fails the job. Valgrind runs neither AVX-512 nor macOS and Windows.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        args:
+          - --features ctgrind,serde
+          - --no-default-features --features ctgrind,serde,zeroize
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      - run: tools/ctgrind.sh ${{ matrix.args }}
   limbs32:
     # The suite with crypto-bigint's 32-bit limbs on a 64-bit host: no target of the test job
     # has 32-bit limbs.

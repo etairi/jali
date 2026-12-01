@@ -231,7 +231,8 @@ pub(crate) fn check_constants(
             true => eqs[i].evaluate_constant_with(witness, pairs)?,
             false => eqs[i].evaluate_constant(witness)?,
         };
-        match constant.is_zero_vartime() {
+        // A check of the witness: only the verdict is revealed.
+        match crate::ct::public_bool(constant.is_zero().to_bool()) {
             true => Ok(()),
             false => Err(Error::Witness),
         }
@@ -411,7 +412,7 @@ pub(crate) fn prove_in<E: EvalRows + ?Sized>(
     let combined = combination.finish()?;
     // The rows' values, in parallel (`parallel`) and in order.
     let values = crate::par::try_map(combined.len(), |k| combined[k].evaluate(&witness))?;
-    let h = PolyVec::new(
+    let mut h = PolyVec::new(
         ring.clone(),
         garbage
             .iter()
@@ -422,6 +423,8 @@ pub(crate) fn prove_in<E: EvalRows + ?Sized>(
             })
             .collect::<Result<_, _>>()?,
     )?;
+    // A message of the proof (the evaluations, masked by the garbage terms): public.
+    h.declassify();
     let equations = final_equations(&extended, eqs, combined, &h, witness.len())?;
     transcript.absorb(&vector_bytes(&h)?);
     let (quadratic, linhc_opening) = quad_many::prove_in(

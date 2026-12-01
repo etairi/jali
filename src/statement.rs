@@ -392,12 +392,14 @@ fn cover_weights(b: u64) -> Vec<u64> {
         .collect()
 }
 /// The greedy bits of $`x\in[0,B]`$ for `weights`, from the first weight on, into `bits`: bit
-/// $`b`$ is 1 when the remainder is at least $`c_b`$, taken from the borrow of the subtraction
-/// rather than from a branch in the source (the crate makes no constant-time claim).
+/// $`b`$ is 1 when the remainder is at least $`c_b`$, taken from the borrow of the subtraction.
+/// $`x`$ is secret (a witness coefficient, or a squared norm above its lower bound), so the bit
+/// is opaque to the compiler, which had turned the selection into a branch on $`x`$ on x86-64
+/// (rustc 1.100.0, found by Memcheck).
 fn digits(mut x: u64, weights: &[u64], bits: &mut [u64]) {
     for (w, bit) in weights.iter().zip(bits.iter_mut()) {
         let (_, below) = x.overflowing_sub(*w);
-        *bit = u64::from(!below);
+        *bit = core::hint::black_box(u64::from(!below));
         x -= *bit * w;
     }
     debug_assert_eq!(x, 0);
@@ -1855,13 +1857,17 @@ fn centred_i64(p: &Poly) -> Option<(Secret<Vec<i64>>, u128)> {
     let values = p.coefficients_i128().ok()?;
     let mut out = Secret::new(Vec::with_capacity(values.len()));
     let mut max = 0u128;
+    // Whether every value fits i64, gathered without a branch on a value (a witness coefficient
+    // always fits): only the verdict is revealed.
+    let mut fits = true;
     for v in values.iter() {
-        out.push(i64::try_from(*v).ok()?);
+        fits &= (*v >= i128::from(i64::MIN)) & (*v <= i128::from(i64::MAX));
+        out.push(*v as i64);
         // The larger of the two by a mask, as `v` may be a witness coefficient.
         let m = v.unsigned_abs();
         max ^= (max ^ m) & 0u128.wrapping_sub(u128::from(m > max));
     }
-    Some((out, max))
+    crate::ct::public_bool(fits).then_some((out, max))
 }
 /// `out += ab` in $`\mathbb Z[X]/(X^d+1)`$ for `i64` coefficients: for each $`a_i\ne0`$ the
 /// products by $`b_0,\dots,b_{d-i-1}`$ land on `out[i..]`, the others, negated, on `out[..i]`.
@@ -2078,7 +2084,7 @@ fn divides(p: &NonZero<U256>, value: &Wide) -> bool {
 fn carry(p: &NonZero<U256>, value: &Wide) -> Result<i128, Error> {
     let (magnitude, negative) = value.0.div_unsigned(p).abs_sign();
     // No branch on the carry, but on an overflow that a checked witness never reaches.
-    if magnitude.shr_vartime(127) != crypto_bigint::U512::ZERO {
+    if crate::ct::public_bool(magnitude.shr_vartime(127) != crypto_bigint::U512::ZERO) {
         return Err(Error::Overflow);
     }
     let magnitude = int::low_u128(&magnitude) as i128;
@@ -2230,39 +2236,36 @@ impl Compiled {
                 return Err(Error::Dimension);
             }
             let block_vec = PolyVec::new(self.source.ring.clone(), block.clone())?;
-            match var.norm {
-                Norm::L2Squared(b) if block_vec.norm_squared()? > U256::from(b) => {
-                    return Err(Error::Witness);
+            // The checks of the variable's norm, each over every coefficient: a valid witness
+            // passes them, and only the verdict is revealed.
+            let outside = match var.norm {
+                Norm::L2Squared(b) => crate::ct::gt(&block_vec.norm_squared()?, &U256::from(b)),
+                Norm::L2SquaredRange { min, max } => {
+                    let norm = block_vec.norm_squared()?;
+                    crate::ct::lt(&norm, &U256::from(min)) | crate::ct::gt(&norm, &U256::from(max))
                 }
-                Norm::L2SquaredRange { min, max }
-                    if {
-                        let norm = block_vec.norm_squared()?;
-                        norm < U256::from(min) || norm > U256::from(max)
-                    } =>
-                {
-                    return Err(Error::Witness);
-                }
-                Norm::Binary if block.iter().any(|p| p.values().any(|x| x > U256::ONE)) => {
-                    return Err(Error::Witness);
-                }
+                Norm::Binary => block.iter().fold(false, |a, p| {
+                    p.values().fold(a, |a, x| a | crate::ct::gt(&x, &U256::ONE))
+                }),
                 // The range proof checks only the common linf_bound: beta is checked here. For
                 // LinfExact, the bits could not encode more.
-                Norm::Linf(beta) | Norm::LinfExact(beta)
-                    if block.iter().any(|p| {
-                        (0..p.ring().degree()).any(|i| p.magnitude(i) > U256::from_u64(beta))
-                    }) =>
-                {
-                    return Err(Error::Witness);
-                }
-                _ => {}
+                Norm::Linf(beta) | Norm::LinfExact(beta) => block.iter().fold(false, |a, p| {
+                    (0..p.ring().degree()).fold(a, |a, i| {
+                        a | crate::ct::gt(&p.magnitude(i), &U256::from_u64(beta))
+                    })
+                }),
+                _ => false,
+            };
+            if crate::ct::public_bool(outside) {
+                return Err(Error::Witness);
             }
             // A subring element v(X^K) has zeros at every index not divisible by K.
             let stride = self.source.ring.degree() / var.degree;
-            if block.iter().any(|p| {
-                p.values()
-                    .enumerate()
-                    .any(|(i, x)| i % stride != 0 && !x.is_zero_vartime())
-            }) {
+            if crate::ct::public_bool(block.iter().fold(false, |a, p| {
+                p.values().enumerate().fold(a, |a, (i, x)| {
+                    a | ((i % stride != 0) & x.is_nonzero().to_bool())
+                })
+            })) {
                 return Err(Error::Witness);
             }
             original.extend(block.iter().cloned());
@@ -2296,7 +2299,12 @@ impl Compiled {
             let block = witness.get(name).ok_or(Error::Witness)?;
             let norm = PolyVec::new(self.source.ring.clone(), block.clone())?.norm_squared()?;
             // At most max < 2^64.
-            let norm = u64::try_from(int::low_u128(&norm)).map_err(|_| Error::Witness)?;
+            // whether the norm fits u64, the verdict alone revealed
+            let low = int::low_u128(&norm);
+            if crate::ct::public_bool(low >> 64 != 0) {
+                return Err(Error::Witness);
+            }
+            let norm = low as u64;
             let weights = cover_weights(range.max - range.min);
             let mut bits = Secret::new(vec![0u64; weights.len()]);
             digits(norm - range.min, &weights, &mut bits);
@@ -2326,15 +2334,17 @@ impl Compiled {
                 }
             };
             // A constant-only constraint needs its constant coefficient alone.
+            // A check of the witness, over every coefficient: only the verdict is revealed.
             let unsatisfied = if constraint.constant_only {
                 !constraint
                     .form
                     .evaluate_constant(witness)?
-                    .is_zero_vartime()
+                    .is_zero()
+                    .to_bool()
             } else {
-                !constraint.form.evaluate(witness)?.is_zero()
+                !constraint.form.evaluate(witness)?.is_zero_ct()
             };
-            if unsatisfied {
+            if crate::ct::public_bool(unsatisfied) {
                 return Err(Error::Witness);
             }
         }
@@ -2347,14 +2357,14 @@ impl Compiled {
                     poly, coefficient, ..
                 } => {
                     let value = integer_evaluate_constant(&constraint.form, &original, bounds)?;
-                    if !divides(p, &value) {
+                    if !crate::ct::public_bool(divides(p, &value)) {
                         return Err(Error::Witness);
                     }
                     mapped[poly].set_coefficient(coefficient, carry(p, &value)?)?;
                 }
                 Carry::Components { start, count, .. } => {
                     let value = integer_evaluate(&constraint.form, &original, bounds)?;
-                    if value.iter().any(|x| !divides(p, x)) {
+                    if crate::ct::public_bool(value.iter().fold(false, |a, x| a | !divides(p, x))) {
                         return Err(Error::Witness);
                     }
                     let carry = Poly::new(

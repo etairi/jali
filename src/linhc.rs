@@ -431,6 +431,10 @@ pub(crate) fn commit(
         ternary(params.len)?,
     ];
     let (t1, t2) = combine(key, params, [&s[0], &s[1], &s[2]], message)?;
+    // The commitment, which the proof sends: public for the Memcheck check.
+    let (mut t1, mut t2) = (t1, t2);
+    t1.declassify();
+    t2.declassify();
     Ok((LinhcCommitment { t1, t2 }, LinhcSecret { s }))
 }
 
@@ -463,6 +467,11 @@ pub(crate) fn mask(
     }
     let y: [Mask; 3] = y.try_into().map_err(|_| Error::Dimension)?;
     let (w1, w2) = combine(key, params, [&y[0].values, &y[1].values, &y[2].values], r)?;
+    // The mask commitment, a first message (a function of the masks): public for the Memcheck
+    // check.
+    let (mut w1, mut w2) = (w1, w2);
+    w1.declassify();
+    w2.declassify();
     Ok(LinhcMask { y, w1, w2 })
 }
 
@@ -499,7 +508,13 @@ pub(crate) fn open(
         checked.m_scaled,
         reject::coin(coin),
     )?;
-    let z: [PolyVec; 3] = z.try_into().map_err(|_| Error::Dimension)?;
+    let mut z: [PolyVec; 3] = z.try_into().map_err(|_| Error::Dimension)?;
+    if accepted {
+        // The responses passed rejection sampling: public for the Memcheck check.
+        for p in &mut z {
+            p.declassify();
+        }
+    }
     Ok(accepted.then_some(LinhcOpening { z }))
 }
 

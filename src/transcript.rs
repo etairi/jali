@@ -157,6 +157,9 @@ impl Transcript {
         #[cfg(test)]
         record::squeeze(out.len());
         self.sponge.squeeze(out);
+        // A Fiat–Shamir challenge: public by design (the masks and coins of the prover come from
+        // their own streams, never from the transcript).
+        crate::ct::public(out);
     }
 
     /// `count` integers modulo `modulus` by `DecodeUint`, each from $`N_s+16`$ squeezed bytes,

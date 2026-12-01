@@ -288,10 +288,10 @@ pub(crate) fn sample_gaussian(
         let mut values = Secret::new(gaussian(&mut stream, t, ring.degree())?);
         // A width at which a sample can exceed q/2 is a parameter error; another attempt
         // would not fix it.
-        if values
-            .iter()
-            .any(|x| U256::from_u128(x.unsigned_abs()) > ring.half)
-        {
+        // Only the verdict is revealed (a valid parameter set never fails it).
+        if crate::ct::public_bool(values.iter().fold(false, |a, x| {
+            a | (U256::from_u128(x.unsigned_abs()) > ring.half)
+        })) {
             return Err(Error::Parameter("Gaussian mask above q/2"));
         }
         entries.push(Poly::new(ring.clone(), std::mem::take(&mut *values))?);
@@ -542,20 +542,29 @@ impl Abdlop {
         self.shape(&s2, self.parameters.m2)?;
         let bound = self.parameters.alpha_squared as u128
             + (self.parameters.l2_rows.len() * self.parameters.degree) as u128;
-        if s1.norm_squared()? > U256::from(bound)
-            || s2.entries().iter().any(|p| p.norm_infinity() > U256::ONE)
-        {
+        // The checks of a witness, over every polynomial: a valid witness passes them all, and
+        // only the verdict is revealed.
+        let bad = (s1.norm_squared()? > U256::from(bound))
+            | s2.entries()
+                .iter()
+                .fold(false, |a, p| a | (p.norm_infinity() > U256::ONE));
+        if crate::ct::public_bool(bad) {
             return Err(Error::Witness);
         }
         let s21 = part(&s2, 0, self.a2.cols())?;
         let s22 = part(&s2, self.a2.cols(), s2.len())?;
-        let ta = add(
+        let mut ta = add(
             &add(&self.a1.mul_secret(&s1)?, &self.a2.mul_secret(&s21)?)?,
             &s22,
         )?;
+        // The commitment, which an uncompressed proof sends whole: public for the Memcheck check,
+        // so that its compression (not constant time, docs/security.md) is not reported.
+        ta.declassify();
+        let mut t_b = add(&self.b.mul_secret(&s21)?, &m)?;
+        t_b.declassify();
         let commitment = Commitment {
             t_a: map(&ta, |x| self.compression.power2round(x).0)?,
-            t_b: add(&self.b.mul_secret(&s21)?, &m)?,
+            t_b,
         };
         let low = map(&ta, |x| {
             self.ring.reduce_i256(&self.compression.power2round(x).1)
@@ -1106,10 +1115,14 @@ impl Abdlop {
         }
         let y21 = part(&y2, 0, self.a2.cols())?;
         let y22 = part(&y2, self.a2.cols(), y2.len())?;
-        let w = add(
+        let mut w = add(
             &add(&self.a1.mul_secret(&y1)?, &self.a2.mul_secret(&y21)?)?,
             &y22,
         )?;
+        // The first message of an attempt, which an uncompressed proof sends and which depends
+        // on the masks alone: public for the Memcheck check, so that its compression (not
+        // constant time, docs/security.md) is not reported.
+        w.declassify();
         let w1 = map(&w, |x| self.compression.decompose(x).0)?;
         let w0 = map(&w, |x| {
             self.ring.reduce_i256(&self.compression.decompose(x).1)
@@ -1135,8 +1148,8 @@ impl Abdlop {
         }
         let v1 = scale_secret(&opening.s1, &c)?;
         let v2 = scale_secret(&opening.s2, &c)?;
-        let z1 = add(&y1, &v1)?;
-        let z2 = add(&y2, &v2)?;
+        let mut z1 = add(&y1, &v1)?;
+        let mut z2 = add(&y2, &v2)?;
         let mut keep = true;
         for (((z, v), (variance, m), policy), u) in [(&z1, &v1), (&z2, &v2)]
             .into_iter()
@@ -1162,6 +1175,13 @@ impl Abdlop {
         if !self.joint_within_bound(&z21, &z22)? {
             return Ok(None);
         }
+        // The responses passed the rejection tests: their distribution no longer depends on the
+        // witness, and the proof sends them (z22 as an uncompressed proof would): public.
+        z1.declassify();
+        z2.declassify();
+        let (mut z21, mut z22) = (z21, z22);
+        z21.declassify();
+        z22.declassify();
         // The fixed-width codes: a response coefficient beyond its width restarts the attempt,
         // a test of the accepted response alone.
         if !fields::fits_signed(&z1, response_width(self.parameters.log_sigma[0]))
@@ -1258,13 +1278,19 @@ impl Abdlop {
     }
     /// Whether $`\|z_1\|^2`$ is within `z1_bound_squared`. Prover and verifier share this test.
     pub(crate) fn z1_within_bound(&self, z1: &PolyVec) -> Result<bool, Error> {
-        Ok(z1.norm_squared()? <= U256::from(self.checked.z1_bound_squared))
+        // A rejection test: its verdict is public by design.
+        Ok(crate::ct::public_bool(
+            z1.norm_squared()? <= U256::from(self.checked.z1_bound_squared),
+        ))
     }
     /// Whether the joint norm $`\|z_{21}\|^2+\|z_{22}\|^2`$ is within $`B^2`$ (Fig. 18). Prover
     /// and verifier share this test.
     pub(crate) fn joint_within_bound(&self, z21: &PolyVec, z22: &PolyVec) -> Result<bool, Error> {
         let norm = z21.norm_squared()?.saturating_add(&z22.norm_squared()?);
-        Ok(norm <= U256::from(self.checked.b_squared))
+        // A rejection test: its verdict is public by design.
+        Ok(crate::ct::public_bool(
+            norm <= U256::from(self.checked.b_squared),
+        ))
     }
     /// The opening-proof verifier, with `challenge` deriving the challenge from the
     /// reconstructed `w1`. Before that, only the form of the proof's challenge is checked

@@ -21,28 +21,53 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   transcript were not audited line by line, beyond the run of the next item. A dudect screen of the sampler found no dependence
   on the candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature all of
   this runs in variable time.
-- **Checked under Memcheck.** Proofs of an application, at moduli from $`2^{45}`$ to $`2^{69}`$,
-  ran under Valgrind's Memcheck with their witnesses, masks, seeds and randomness marked
-  undefined, the method of ctgrind (x86-64, rustc 1.100, 2026-11-28). The crate marks nothing
-  public, so Memcheck also reports the values that a transcript makes public: the challenges and
-  what is computed from them, the commitments and the statements built from them, the encoding
-  of a proof and the prover's own check of it. Its other reports are the decisions and the
-  checks above, checks that every valid witness passes the same way (overflows, ranges, the
-  norms of a witness and their verdicts), and addresses that it holds undefined while the code
-  walks vectors of public dimensions. A first run found branches on secrets, fixed since with
-  the same outputs: the CRT reconstruction compared the digits of a centred value from the top
-  until one differed and selected the value by a branch, on every coefficient of a product, the
-  products with secret polynomials included, and the maxima that the prover takes of its
-  witness and its commitment randomness (`Poly::norm_infinity`, the projections of the range
-  proofs) compiled to branches. The reduction of 256-bit values (a shortcut below the modulus)
-  and the centred 256-bit representatives (a branch on the sign), which a witness mapped between
-  rings of different moduli would reach, were fixed with them. On AArch64, where Memcheck did not
-  run, the assembly of these sites was read instead (rustc 1.100.1 on an Apple M4, 2026-11-29,
-  the emitted functions that hold them: the reconstructions of `rns` and `WideCrt`,
-  `Poly::norm_infinity`, the range proofs' projections): the digit comparison, the selections
-  and the maxima compile to `csel`, `cset` and masks, and their branches are on lengths, loop
-  counters and the ring's kind. That reading found the same shortcut below $`2^{64}`$ in the
-  squared norm of polynomials modulo $`2^{128}`$ or more as in the smaller ones, fixed since.
+- **Checked under Memcheck.** `tests/ctgrind.rs` (feature `ctgrind`, run by `tools/ctgrind.sh`, a CI
+  job on x86-64 and AArch64 Linux) proves two relations in the plain mode and one in both modes
+  under Valgrind's Memcheck, one of them with the forms that the witness mapping writes in bits (a
+  block with an exact $`\ell_\infty`$ bound, a squared norm with a lower bound, and a constraint of
+  the constant coefficient at another modulus, whose carry the mapping checks by divisibility), with
+  the witnesses and the proof seeds marked undefined, the method of ctgrind: Memcheck reports every
+  branch and memory address that depends on them. The crate marks public what the protocols reveal
+  by design (`src/ct.rs`): the challenges, the decisions of rejection sampling and of the samplers,
+  the verdicts of the checks of a witness, the commitments and the first messages of an attempt, and
+  the responses that passed rejection sampling, whose distribution no longer depends on the witness.
+  The first messages and the commitment enter the compression (Power2Round, Decompose and the hints,
+  not constant time) as values that an uncompressed proof sends. With these marks the check passes
+  with no report, with and without `simd`, on an AMD EPYC (x86-64, rustc 1.100.0, 2026-11-30).
+  Reaching that changed no proof: the checks of a witness, the norms and the moments of the
+  rejection tests gather their verdicts and overflows over every coefficient instead of stopping at
+  the first, comparisons of 256-bit values use `ct_gt` and `ct_lt` (`PartialOrd` tested the
+  `Ordering` it computed by a branch), and the sampler keeps whether its top bits decide apart from
+  the decision (an `Option<bool>` holds its tag in the bits of the decision). Each of these went the
+  same way for every valid witness and proof, so that no time depended on a secret through them, but
+  Memcheck saw comparisons of secret values. The run of 2026-11-28, of proofs of an application at
+  moduli from $`2^{45}`$ to $`2^{69}`$, marked nothing public and reported these values with the
+  secrets. A first run found branches on secrets, fixed since with the same outputs: the CRT
+  reconstruction compared the digits of a centred value from the top until one differed and selected
+  the value by a branch, on every coefficient of a product, the products with secret polynomials
+  included, and the maxima that the prover takes of its witness and its commitment randomness
+  (`Poly::norm_infinity`, the projections of the range proofs) compiled to branches. The reduction
+  of 256-bit values (a shortcut below the modulus) and the centred 256-bit representatives (a branch
+  on the sign), which a witness mapped between rings of different moduli would reach, were fixed
+  with them. On AArch64, where Memcheck did not run, the assembly of these sites was read instead
+  (rustc 1.100.1 on an Apple M4, 2026-11-29, the emitted functions that hold them: the
+  reconstructions of `rns` and `WideCrt`, `Poly::norm_infinity`, the range proofs' projections): the
+  digit comparison, the selections and the maxima compile to `csel`, `cset` and masks, and their
+  branches are on lengths, loop counters and the ring's kind. That reading found the same shortcut
+  below $`2^{64}`$ in the squared norm of polynomials modulo $`2^{128}`$ or more as in the smaller
+  ones, fixed since. An application's proofs under Memcheck with the crate's marks (2026-11-30)
+  found a branch on the witness that the first two relations did not reach, fixed since with the
+  same outputs: the greedy bits of the witness mapping (for a `Norm::LinfExact` block and for the
+  lower bound of a `Norm::L2SquaredRange` block) take each bit from the borrow of a subtraction, and
+  the compiler turned the product of that bit with its weight into a branch on the bit, so on the
+  remaining value, a coefficient of the witness or its squared norm. The witness mapping of 0.4.0
+  thus did not run in constant time in x86-64 code (rustc 1.100.0). The bit is now opaque to the
+  compiler (`core::hint::black_box`), and the third relation reaches that loop: with the fix
+  removed, Memcheck reports it there, from both kinds of block. On AArch64 (rustc 1.100.1, an Apple
+  M4) the same loop without the fix compiles to `cmp`, `csel` and `cset`, with no branch on the
+  value. The same run marked public whether a squared norm fits 64 bits and whether a carry divides,
+  verdicts of the checks of a witness, and whether a value reaches the modulus in the reduction of
+  `Poly::new` modulo $`q\ge2^{64}`$, which the values of a valid proof never do.
 - **Zeroization is best effort.** Owned polynomial, transform, witness and random-state buffers
   are wiped on drop, and so are seeds, once received, and the keys derived from them, with the
   feature `zeroize` (on by default). Without it nothing is wiped by itself, and explicit calls of

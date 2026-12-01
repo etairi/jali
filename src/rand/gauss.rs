@@ -107,24 +107,26 @@ impl<S: ByteStream> Sampler<'_, S> {
             // The decision from the cutoff's enclosure equals the exact test's (`bernoulli`).
             // Bytes 8 to 23 are the top 128 bits of the 192-bit uniform value, bytes 16 to 23
             // its top word.
-            let decision = if cfg!(feature = "constant-time") {
+            let (decided, quick) = if cfg!(feature = "constant-time") {
                 let top =
                     u128::from_le_bytes(self.uniform[8..24].try_into().expect("sixteen bytes"));
-                bernoulli::decide_ct(a, v, t, top)
+                bernoulli::decide_ct_parts(a, v, t, top)
             } else {
                 let high =
                     u64::from_le_bytes(self.uniform[16..24].try_into().expect("eight bytes"));
-                bernoulli::decide(a, v, t, high)
+                let decision = bernoulli::decide(a, v, t, high);
+                (decision.is_some(), decision.unwrap_or(false))
             };
-            let accept = match decision {
-                Some(accept) => accept,
-                None => {
+            let accept = match decided {
+                true => quick,
+                false => {
                     #[cfg(test)]
                     EXACT_TESTS.with(|n| n.set(n.get() + 1));
                     U256::from_le_slice(&self.uniform) < exact_cutoff(a, v, variance)?
                 }
             };
-            if accept {
+            // A trial's outcome: rejection sampling makes it independent of the output.
+            if crate::ct::public_bool(accept) {
                 return Ok(k);
             }
         }
@@ -242,11 +244,14 @@ pub fn gaussian(
         }
         let u = super::uniform::bits(&bytes, i * offset as usize, offset);
         let k = sampler.base(u, log_sigma)?;
-        out.push(
-            k.checked_mul(1i128 << offset)
-                .and_then(|x| x.checked_sub(u as i128))
-                .ok_or(Error::Overflow)?,
-        );
+        // k 2^offset - u, with the overflow (which a valid sample never reaches) as a flag and
+        // not a branch on the sample.
+        let wide = (k << offset).wrapping_sub(u as i128);
+        let overflow = ((k >> (126 - offset)) + 1) as u128 > 1;
+        if crate::ct::public_bool(overflow) {
+            return Err(Error::Overflow);
+        }
+        out.push(wide);
     }
     Ok(std::mem::take(&mut *out))
 }

@@ -4,7 +4,7 @@ use super::{
     ntt::{add_mod, shoup, shoup_mul, sub_mod},
 };
 use crate::Error;
-use crypto_bigint::{CheckedAdd, U256};
+use crypto_bigint::U256;
 use std::sync::{Arc, OnceLock};
 use zeroize::{DefaultIsZeroes, Zeroize, Zeroizing};
 
@@ -123,7 +123,12 @@ fn reduce_i128_double(x: i128, q: u128) -> u128 {
     let m = x.unsigned_abs();
     // A division only from q on, which the values of a proof (masks, witnesses and responses,
     // far below q) never reach. The sign by a mask.
-    let r = if m < q { m } else { m % q };
+    // Revealed: whether a value reaches q, which those of a valid proof never do (Memcheck check).
+    let r = if crate::ct::public_bool(m < q) {
+        m
+    } else {
+        m % q
+    };
     crate::ct::select(x < 0, crate::ct::neg(r, q), r)
 }
 /// $`-x\bmod q`$ for a canonical value.
@@ -151,6 +156,7 @@ fn centred_double(x: u128, q: u128) -> i128 {
 /// shortcut for a magnitude below $`2^{64}`$ would branch on it.
 fn sum_squares(magnitudes: impl Iterator<Item = u128>) -> U256 {
     let mut sum = U256::ZERO;
+    let mut overflow = 0;
     for m in magnitudes {
         let square = if !cfg!(feature = "constant-time") && m >> 64 == 0 {
             U256::from_u128(m * m)
@@ -158,12 +164,14 @@ fn sum_squares(magnitudes: impl Iterator<Item = u128>) -> U256 {
             let m = U256::from_u128(m);
             m.wrapping_mul(&m)
         };
-        match Option::<U256>::from(CheckedAdd::checked_add(&sum, &square)) {
-            Some(s) => sum = s,
-            None => return U256::MAX,
-        }
+        // Overflow (which a valid value never reaches) is recorded in a carry, not by an early
+        // return, so that the sum of a secret takes no branch on it.
+        let (s, carry) = sum.carrying_add(&square, crypto_bigint::Limb::ZERO);
+        sum = s;
+        overflow |= carry.0;
     }
-    sum
+    let overflow = crypto_bigint::ctutils::Choice::from_u64_nz(overflow);
+    crypto_bigint::ctutils::CtSelect::ct_select(&sum, &U256::MAX, overflow)
 }
 /// The index of the only value that is not zero: `Some(None)` when all are zero, `None` when
 /// two or more are not.
@@ -323,6 +331,26 @@ impl Poly {
         }
     }
     /// Wipe and drop the copy of [`Poly::coefficients`] before the coefficients change.
+    /// Marks the coefficients public for Memcheck's constant-time check (feature `ctgrind`): a
+    /// polynomial that the protocol reveals by design. The 256-bit view is dropped, to be made
+    /// again from the public coefficients. Without the feature, nothing.
+    #[inline]
+    pub(crate) fn declassify(&mut self) {
+        #[cfg(feature = "ctgrind")]
+        {
+            self.invalidate();
+            match &mut self.coeffs {
+                Coeffs::Word(v) => crate::ct::public(&mut v[..]),
+                Coeffs::Double(v) => crate::ct::public(&mut v[..]),
+                Coeffs::Wide(v) => {
+                    for x in v.iter_mut() {
+                        crate::ct::public(x.as_mut_words());
+                    }
+                }
+            }
+        }
+    }
+
     fn invalidate(&mut self) {
         if let Some(mut view) = self.view.take() {
             for x in view.iter_mut() {
@@ -790,7 +818,8 @@ impl Poly {
     }
     /// Scalar multiplication by a 256-bit value, reduced modulo $`q`$.
     pub fn scale_u256(&self, scalar: &U256) -> Result<Self, Error> {
-        // Variable-time comparisons, as everywhere in this crate (no constant-time guarantee).
+        // Variable-time comparisons of the scalar, which must be public: a constant of a
+        // statement or of the protocol, or a challenge.
         let scalar = self.ring.reduce(scalar);
         if scalar.is_zero_vartime() {
             return Ok(Self::zero(self.ring.clone()));
@@ -920,23 +949,28 @@ impl Poly {
             }
             Coeffs::Wide(v) => {
                 let mut sum = U256::ZERO;
+                let mut overflow = 0u64;
                 for x in v {
                     let m = self.ring.magnitude(x);
                     // With the feature `constant-time` every square is taken in 256 bits, as in
                     // `sum_squares`: the shortcut for a magnitude below 2^64 would branch on it.
+                    // A magnitude of 2^128 or more saturates the sum, as its square would
+                    // overflow: recorded in the flag, without a branch.
+                    let words = m.as_words();
+                    overflow |= words[2] | words[3];
                     let square = match int::to_u128(&m) {
                         Some(m) if !cfg!(feature = "constant-time") && m >> 64 == 0 => {
                             U256::from_u128(m * m)
                         }
-                        Some(_) => m.wrapping_mul(&m),
-                        None => return U256::MAX,
+                        _ => m.wrapping_mul(&m),
                     };
-                    match Option::<U256>::from(CheckedAdd::checked_add(&sum, &square)) {
-                        Some(s) => sum = s,
-                        None => return U256::MAX,
-                    }
+                    // As in `sum_squares`: overflow recorded in a carry, without a branch.
+                    let (s, carry) = sum.carrying_add(&square, crypto_bigint::Limb::ZERO);
+                    sum = s;
+                    overflow |= carry.0;
                 }
-                sum
+                let overflow = crypto_bigint::ctutils::Choice::from_u64_nz(overflow);
+                crypto_bigint::ctutils::CtSelect::ct_select(&sum, &U256::MAX, overflow)
             }
         }
     }
@@ -968,6 +1002,20 @@ impl Poly {
             }
         }
     }
+    /// Whether every coefficient is zero, from all of them without an early exit (for a test of a
+    /// secret polynomial whose verdict alone is revealed).
+    pub(crate) fn is_zero_ct(&self) -> bool {
+        match &self.coeffs {
+            Coeffs::Word(v) => v.iter().fold(0u64, |a, x| a | x) == 0,
+            Coeffs::Double(v) => v.iter().fold(0u128, |a, x| a | x) == 0,
+            Coeffs::Wide(v) => v
+                .iter()
+                .fold(U256::ZERO, |a, x| a.bitor(x))
+                .is_zero()
+                .to_bool(),
+        }
+    }
+
     /// Test equality with zero (in variable time).
     pub fn is_zero(&self) -> bool {
         match &self.coeffs {

@@ -1,6 +1,6 @@
 [package]
 name = "jali"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -73,6 +73,11 @@ default = ["simd", "zeroize"]
 # provers. Without it these run in variable time, with the same proofs. The measures that cost
 # nothing are not behind it.
 constant-time = ["dep:side-channel-toolkit"]
+# Memcheck's constant-time check: Valgrind client requests that mark what the protocols reveal
+# by design as defined (`src/ct.rs`: the challenges, the decisions of rejection sampling, the
+# verdicts of checks, the encoded proofs), so that Memcheck reports only what depends on secrets
+# otherwise. Implies `constant-time`. Without Valgrind the requests do nothing.
+ctgrind = ["constant-time", "side-channel-toolkit/ctgrind"]
 # The wiping of secrets that happens by itself: on drop (coefficients, residues, sponge and PRG
 # states, sampler buffers, the key schedule of AES) and of the scratch buffers of an operation.
 # Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe

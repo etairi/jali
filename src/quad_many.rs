@@ -126,7 +126,7 @@ pub(crate) fn prove_in(
     let witness = quad::interleave(&opening.s1, &opening.m)?;
     // Evaluated in parallel (`parallel`); the first failure in order is returned.
     crate::par::try_map(equations.len(), |i| {
-        match equations[i].evaluate(&witness)?.is_zero() {
+        match crate::ct::public_bool(equations[i].evaluate(&witness)?.is_zero_ct()) {
             true => Ok(()),
             false => Err(Error::Witness),
         }

@@ -179,7 +179,9 @@ impl Statement {
         if s1.ring() != scheme.ring() || m.ring() != scheme.ring() {
             return Err(Error::RingMismatch);
         }
-        if s1.norm_squared()? > U256::from(p.alpha_squared) {
+        // The checks of a witness below: a valid witness passes them all, and only their verdicts
+        // are revealed (each computed over every coefficient).
+        if crate::ct::public_bool(s1.norm_squared()? > U256::from(p.alpha_squared)) {
             return Err(Error::Witness);
         }
         let witness = crate::quad::interleave(s1, m)?;
@@ -188,38 +190,47 @@ impl Statement {
         let pairs = crate::quad::PairProducts::for_equations(evaluation, &witness)?;
         crate::par::try_map(quadratic.len() + evaluation.len(), |i| {
             let holds = match i.checked_sub(quadratic.len()) {
-                None => quadratic[i].evaluate(&witness)?.is_zero(),
+                None => quadratic[i].evaluate(&witness)?.is_zero_ct(),
                 Some(j) => match &pairs {
                     Some(pairs) => evaluation[j].evaluate_constant_with(&witness, pairs)?,
                     None => evaluation[j].evaluate_constant(&witness)?,
                 }
-                .is_zero_vartime(),
+                .is_zero()
+                .to_bool(),
             };
-            match holds {
+            match crate::ct::public_bool(holds) {
                 true => Ok(()),
                 false => Err(Error::Witness),
             }
         })?;
         for block in &self.l2 {
-            if block.map.evaluate(s1, m)?.norm_squared()? > U256::from(block.bound_squared) {
+            if crate::ct::public_bool(
+                block.map.evaluate(s1, m)?.norm_squared()? > U256::from(block.bound_squared),
+            ) {
                 return Err(Error::Witness);
             }
         }
         if let Some(block) = &self.binary
-            && block
-                .evaluate(s1, m)?
-                .entries()
-                .iter()
-                .any(|p| p.values().any(|x| x > U256::ONE))
+            && crate::ct::public_bool(
+                block
+                    .evaluate(s1, m)?
+                    .entries()
+                    .iter()
+                    .fold(false, |a, p| p.values().fold(a, |a, x| a | (x > U256::ONE))),
+            )
         {
             return Err(Error::Witness);
         }
         if let Some(block) = &self.arp
-            && block
-                .evaluate(s1, m)?
-                .entries()
-                .iter()
-                .any(|poly| poly.norm_infinity() > U256::from_u64(p.linf_bound))
+            && crate::ct::public_bool(
+                block
+                    .evaluate(s1, m)?
+                    .entries()
+                    .iter()
+                    .fold(false, |a, poly| {
+                        a | (poly.norm_infinity() > U256::from_u64(p.linf_bound))
+                    }),
+            )
         {
             return Err(Error::Witness);
         }

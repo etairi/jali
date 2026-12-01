@@ -406,7 +406,9 @@ fn projections(matrices: &Projections, exact: bool, values: &[i128]) -> Result<V
     // The path then depends on whether it reaches the threshold, which witnesses of a valid
     // statement, far smaller, never do.
     let max = crate::ct::max_of(values.iter().map(|v| v.unsigned_abs()));
-    if !cols.is_multiple_of(4) || max > i64::MAX as u128 / cols.max(1) as u128 {
+    if !cols.is_multiple_of(4)
+        || crate::ct::public_bool(max > i64::MAX as u128 / cols.max(1) as u128)
+    {
         return projections_checked(matrices, exact, values);
     }
     let words = Secret::new(values.iter().map(|v| *v as i64).collect::<Vec<_>>());
@@ -472,15 +474,26 @@ fn range_response(
         *x *= sign;
     }
     let y = abdlop::flatten(&mask.values)?;
-    let z = Secret::new(
+    // z = y + v, its overflow (which masks and projections far below 2^126 never reach) in a flag
+    // rather than tested on each secret sum.
+    let mut overflow = false;
+    let mut z = Secret::new(
         y.iter()
             .zip(v.iter())
-            .map(|(a, b)| a.checked_add(*b).ok_or(Error::Overflow))
-            .collect::<Result<Vec<_>, _>>()?,
+            .map(|(a, b)| {
+                let (s, o) = a.overflowing_add(*b);
+                overflow |= o;
+                s
+            })
+            .collect::<Vec<_>>(),
     );
-    if z.iter()
-        .any(|x| U256::from_u128(x.unsigned_abs()) > scheme.ring().half)
-    {
+    if crate::ct::public_bool(overflow) {
+        return Err(Error::Overflow);
+    }
+    // A rejection test (beyond q/2): only its verdict is revealed.
+    if crate::ct::public_bool(z.iter().fold(false, |a, x| {
+        a | (U256::from_u128(x.unsigned_abs()) > scheme.ring().half)
+    })) {
         return Ok(None);
     }
     let m = range_rejection_m(scheme, exact)?;
@@ -497,6 +510,9 @@ fn range_response(
     )? {
         return Ok(None);
     }
+    // The response passed rejection sampling: its distribution no longer depends on the witness,
+    // and the bound tests below see it alone. Public for the Memcheck check.
+    crate::ct::public(&mut z[..]);
     if exact && crate::math::int::squared_norm(&z)? > U256::from(scheme.checked.z3_bound_squared) {
         return Ok(None);
     }

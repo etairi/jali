@@ -972,7 +972,7 @@ pub(crate) fn prove_in(
 ) -> Result<(QuadProof, Option<linhc::LinhcOpening>), Error> {
     equation.check(scheme.ring(), dimension(scheme))?;
     let s = interleave(&opening.s1, &opening.m)?;
-    if !equation.evaluate(&s)?.is_zero() {
+    if !crate::ct::public_bool(equation.evaluate(&s)?.is_zero_ct()) {
         return Err(Error::Witness);
     }
     let (proof, linhc_opening, ()) = prove_core_ext(
@@ -1218,8 +1218,12 @@ pub(crate) fn prove_core_ext<U: Send>(
             )?;
             let y = interleave(y1, &minus_by)?;
             let g1 = linear.apply(&y)?;
-            let t = bs.add(&g1)?;
-            let v = quadratic.evaluate(&y)?.add(&b.dot(y21)?)?;
+            // The first message of the attempt (the proof sends t, the transcript absorbs v),
+            // functions of the masks and of public data: public for the Memcheck check.
+            let mut t = bs.add(&g1)?;
+            t.declassify();
+            let mut v = quadratic.evaluate(&y)?.add(&b.dot(y21)?)?;
+            v.declassify();
             let (c, side) = challenge(&t, &v, w1, mask)?;
             Ok((c, (t, side)))
         },

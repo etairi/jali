@@ -27,6 +27,16 @@ impl zeroize::Zeroize for PolyVec {
     }
 }
 impl PolyVec {
+    /// [`Poly::declassify`] of every entry (feature `ctgrind`).
+    #[inline]
+    pub(crate) fn declassify(&mut self) {
+        for p in &mut self.entries {
+            p.declassify();
+        }
+    }
+}
+
+impl PolyVec {
     /// Validate the ring of every entry.
     pub fn new(ring: Arc<Ring>, entries: Vec<Poly>) -> Result<Self, Error> {
         if entries.iter().any(|p| p.ring() != &ring) {

@@ -161,13 +161,26 @@ fn mul_hi(a: u128, b: u128) -> u128 {
 /// uniform value and the enclosure of [`exp_bounds_ct`]: `Some(V < C)` unless `top` falls in a
 /// window of fewer than $`2^{19}`$ of its $`2^{128}`$ values, or the inputs leave the range. No
 /// branch on the inputs before the result. See the module documentation.
+#[cfg(test)]
 pub(crate) fn decide_ct(a: u128, v: u128, t: u32, top: u128) -> Option<bool> {
-    let [lower, upper] = exp_bounds_ct(a, v, t)?;
+    let (decided, accept) = decide_ct_parts(a, v, t, top);
+    decided.then_some(accept)
+}
+
+/// [`decide_ct`] as two flags, whether the top bits decide (public) and the decision: an
+/// `Option<bool>` keeps its tag in the bits of the decision itself, so that testing the tag would
+/// read the secret.
+pub(crate) fn decide_ct_parts(a: u128, v: u128, t: u32, top: u128) -> (bool, bool) {
+    let Some([lower, upper]) = exp_bounds_ct(a, v, t) else {
+        return (false, false);
+    };
     // H + 2 <= 2L, where 0 < L < 2^127.
     let accept = (lower != 0) & (top < (lower << 1).wrapping_sub(1));
     // H >= 2U + 1, never when 2U + 1 >= 2^128.
     let reject = (upper >> 127 == 0) & (top > upper << 1);
-    (accept | reject).then_some(accept)
+    // Whether the top bits decide (all but a window of probability below 2^-109): public, so
+    // that the exact test's rare path is revealed and nothing else.
+    (crate::ct::public_bool(accept | reject), accept)
 }
 
 /// $`[L,U]`$ with $`L\le2^{127}\exp(-200(a-v)(a+v)/(961\cdot4^t))\le U`$, $`0<L<2^{127}`$
@@ -199,7 +212,8 @@ pub(crate) fn exp_bounds_ct(a: u128, v: u128, t: u32) -> Option<[u128; 2]> {
         lower = (high << 1) | (low >> 127);
     }
     let upper = lower + ((width + 3) << SQUARINGS);
-    valid.then_some([lower, upper])
+    // Valid inputs never leave the range: the bit is public for the Memcheck check.
+    crate::ct::public_bool(valid).then_some([lower, upper])
 }
 
 /// $`Y^-\le2^{116}x\le Y^+`$ with $`Y^+-Y^-\le2`$, and whether the inputs are in range

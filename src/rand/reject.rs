@@ -76,12 +76,23 @@ pub fn moments(z: &[i128], v: &[i128]) -> Result<(I256, U256), Error> {
     }
     let mut dot = I256::ZERO;
     let mut norm = U256::ZERO;
+    // Overflow, which the inputs of a proof never reach, is gathered in a flag rather than
+    // tested by a branch on each secret term.
+    let mut ok = crypto_bigint::ctutils::Choice::TRUE;
     for (z, v) in z.iter().zip(v) {
-        let product: I256 =
-            Option::from(I256::from(*z).checked_mul(&I256::from(*v))).ok_or(Error::Overflow)?;
-        dot = Option::from(dot.checked_add(&product)).ok_or(Error::Overflow)?;
+        let product = I256::from(*z).checked_mul(&I256::from(*v));
+        ok &= product.is_some();
+        let product = product.unwrap_or(I256::ZERO);
+        let sum = dot.checked_add(&product);
+        ok &= sum.is_some();
+        dot = sum.unwrap_or(I256::ZERO);
         let v = U256::from(v.unsigned_abs());
-        norm = Option::from(norm.checked_add(&v.wrapping_mul(&v))).ok_or(Error::Overflow)?;
+        let sum = norm.checked_add(&v.wrapping_mul(&v));
+        ok &= sum.is_some();
+        norm = sum.unwrap_or(U256::ZERO);
+    }
+    if !crate::ct::public_bool(ok.to_bool()) {
+        return Err(Error::Overflow);
     }
     Ok((dot, norm))
 }
@@ -238,7 +249,10 @@ pub fn accept(
             .ct_lt(&lhs.wrapping_mul(&exp))
             .not();
         let accepted = select_choice(above, below, negative);
-        return Ok(accepted.and(rej2_rejects.not()).to_bool());
+        // The decision of rejection sampling: public by design.
+        return Ok(crate::ct::public_bool(
+            accepted.and(rej2_rejects.not()).to_bool(),
+        ));
     }
     // p = 2exp(norm/(2s²))/(M(exp(dot/s²)+exp(-dot/s²))). Factor out exp(|dot|/s²):
     // p = 2exp((norm - 2|dot|)/(2s²))/(M(1 + exp(-2|dot|/s²))).
@@ -257,7 +271,9 @@ pub fn accept(
         .shl_vartime(769)
         .ct_lt(&lhs.wrapping_mul(&exp))
         .not();
-    Ok(select_choice(above, below, negative).to_bool())
+    Ok(crate::ct::public_bool(
+        select_choice(above, below, negative).to_bool(),
+    ))
 }
 
 /// `b` where `c` holds and `a` elsewhere, without a branch.

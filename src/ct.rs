@@ -152,6 +152,54 @@ pub(crate) fn dit() -> DitScope {
     }
 }
 
+/// `a > b` for 256-bit values, without a branch (`PartialOrd` tests the `Ordering` it computes,
+/// which compiled to a branch on secret values, Memcheck with rustc 1.100).
+#[inline(always)]
+pub(crate) fn gt(a: &crypto_bigint::U256, b: &crypto_bigint::U256) -> bool {
+    crypto_bigint::ctutils::CtGt::ct_gt(a, b).to_bool()
+}
+
+/// `a < b` for 256-bit values, without a branch ([`gt`]).
+#[inline(always)]
+pub(crate) fn lt(a: &crypto_bigint::U256, b: &crypto_bigint::U256) -> bool {
+    crypto_bigint::ctutils::CtLt::ct_lt(a, b).to_bool()
+}
+
+/// `b`, marked public for Memcheck's constant-time check (feature `ctgrind`): a decision that
+/// the protocol reveals by design (whether a rejection-sampling attempt is accepted, the verdict
+/// of a check, a challenge). Without the feature, `b` itself.
+#[inline(always)]
+pub(crate) fn public_bool(b: bool) -> bool {
+    #[cfg(feature = "ctgrind")]
+    {
+        side_channel_toolkit::ctgrind::declassify(b)
+    }
+    #[cfg(not(feature = "ctgrind"))]
+    {
+        b
+    }
+}
+
+/// Marks `x` public for Memcheck's constant-time check (feature `ctgrind`): values that the
+/// protocol reveals by design (a Fiat–Shamir challenge, a response that passed the rejection
+/// tests). Without the feature, nothing.
+#[inline(always)]
+#[allow(unused_variables)]
+pub(crate) fn public<T: Plain + ?Sized>(x: &mut T) {
+    #[cfg(feature = "ctgrind")]
+    side_channel_toolkit::ctgrind::public(x);
+}
+
+/// The types of [`public`]: side-channel-toolkit's `Plain`, and every type without the feature.
+#[cfg(feature = "ctgrind")]
+pub(crate) use side_channel_toolkit::ctgrind::Plain;
+
+/// The types of [`public`]: side-channel-toolkit's `Plain`, and every type without the feature.
+#[cfg(not(feature = "ctgrind"))]
+pub(crate) trait Plain {}
+#[cfg(not(feature = "ctgrind"))]
+impl<T: ?Sized> Plain for T {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

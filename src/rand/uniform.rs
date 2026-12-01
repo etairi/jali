@@ -67,7 +67,8 @@ pub fn uniform(
         stream.fill(&mut bytes)?;
         for i in 0..missing {
             let value = bits(&bytes, i * mbits as usize, mbits);
-            if value < modulus {
+            // A draw's acceptance: independent of the accepted values.
+            if crate::ct::public_bool(value < modulus) {
                 out.push(value);
             }
         }
