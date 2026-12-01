@@ -156,7 +156,8 @@ fn centred_double(x: u128, q: u128) -> i128 {
 /// shortcut for a magnitude below $`2^{64}`$ would branch on it.
 fn sum_squares(magnitudes: impl Iterator<Item = u128>) -> U256 {
     let mut sum = U256::ZERO;
-    let mut overflow = 0;
+    // a word of the limbs' width (32 or 64 bits), as the carries are
+    let mut overflow: crypto_bigint::Word = 0;
     for m in magnitudes {
         let square = if !cfg!(feature = "constant-time") && m >> 64 == 0 {
             U256::from_u128(m * m)
@@ -170,7 +171,7 @@ fn sum_squares(magnitudes: impl Iterator<Item = u128>) -> U256 {
         sum = s;
         overflow |= carry.0;
     }
-    let overflow = crypto_bigint::ctutils::Choice::from_u64_nz(overflow);
+    let overflow = !crypto_bigint::Limb(overflow).is_zero();
     crypto_bigint::ctutils::CtSelect::ct_select(&sum, &U256::MAX, overflow)
 }
 /// The index of the only value that is not zero: `Some(None)` when all are zero, `None` when
@@ -949,15 +950,18 @@ impl Poly {
             }
             Coeffs::Wide(v) => {
                 let mut sum = U256::ZERO;
-                let mut overflow = 0u64;
+                let mut overflow: crypto_bigint::Word = 0;
                 for x in v {
                     let m = self.ring.magnitude(x);
                     // With the feature `constant-time` every square is taken in 256 bits, as in
                     // `sum_squares`: the shortcut for a magnitude below 2^64 would branch on it.
                     // A magnitude of 2^128 or more saturates the sum, as its square would
                     // overflow: recorded in the flag, without a branch.
+                    // the upper half of the limbs, whatever their width
                     let words = m.as_words();
-                    overflow |= words[2] | words[3];
+                    for w in &words[words.len() / 2..] {
+                        overflow |= *w;
+                    }
                     let square = match int::to_u128(&m) {
                         Some(m) if !cfg!(feature = "constant-time") && m >> 64 == 0 => {
                             U256::from_u128(m * m)
@@ -969,7 +973,7 @@ impl Poly {
                     sum = s;
                     overflow |= carry.0;
                 }
-                let overflow = crypto_bigint::ctutils::Choice::from_u64_nz(overflow);
+                let overflow = !crypto_bigint::Limb(overflow).is_zero();
                 crypto_bigint::ctutils::CtSelect::ct_select(&sum, &U256::MAX, overflow)
             }
         }

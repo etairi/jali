@@ -7,10 +7,13 @@
 #   tools/ctgrind.sh --no-default-features --features ctgrind,serde,zeroize   # portable code
 set -eu
 [ $# -gt 0 ] || set -- --features ctgrind,serde
-bin=$(cargo test --locked --release "$@" --test ctgrind --no-run 2>&1 |
-    sed -n 's/.*Executable tests\/ctgrind\.rs (\(.*\))/\1/p' | tail -1)
+# without colors, which would split the line that names the binary (CI sets CARGO_TERM_COLOR)
+out=$(CARGO_TERM_COLOR=never cargo test --locked --release "$@" --test ctgrind --no-run 2>&1) ||
+    { printf '%s\n' "$out" >&2; echo "tools/ctgrind.sh: the build failed" >&2; exit 2; }
+bin=$(printf '%s\n' "$out" | sed -n 's/.*Executable tests\/ctgrind\.rs (\(.*\))/\1/p' | tail -1)
 if [ -z "$bin" ]; then
-    echo "tools/ctgrind.sh: the test binary was not built" >&2
+    printf '%s\n' "$out" >&2
+    echo "tools/ctgrind.sh: the test binary was not found in cargo's output" >&2
     exit 2
 fi
 exec valgrind --error-exitcode=1 --error-limit=no --track-origins=yes --num-callers=30 \

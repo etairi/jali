@@ -47,7 +47,10 @@ fn lane_projections_equal_wide_ones() {
             // Within one block, then over several blocks, a partial last one and two waves.
             for len in [64 * 5, 64 * 1400 + 3] {
                 let w = witness(&mut rng, q, 3, len, bound);
-                let seed = [rng.below(256) as u8; 32];
+                // 32 random bytes, not one byte repeated: a seed [b; 32] can be one that a
+                // stream-reuse test watches (src/tbox/stream_reuse_tests.rs), which then
+                // records this test's streams as its own when the two run at the same time
+                let seed: [u8; 32] = core::array::from_fn(|_| rng.below(256) as u8);
                 assert_eq!(
                     project(&ring, &seed, 2, &w).unwrap(),
                     project_wide(&ring, &seed, 2, &w).unwrap(),
@@ -147,7 +150,10 @@ fn interleaved_tables_give_the_same_polynomials() {
             };
             for &(r, n) in shapes {
                 let shape = Shape { r, n, norm_sq: 0 };
-                let seed = [rng.below(256) as u8; 32];
+                // 32 random bytes, not one byte repeated: a seed [b; 32] can be one that a
+                // stream-reuse test watches (src/tbox/stream_reuse_tests.rs), which then
+                // records this test's streams as its own when the two run at the same time
+                let seed: [u8; 32] = core::array::from_fn(|_| rng.below(256) as u8);
                 let mut got: Vec<Vec<Vec<u64>>> = Vec::new();
                 projection_blocks(&ring, &seed, 1, &omega, &shape, Ok, |block| {
                     for (index, polys) in block.iter() {
