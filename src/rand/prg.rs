@@ -142,19 +142,15 @@ impl ByteStream for PublicStream<'_> {
         output[..buffered].copy_from_slice(&self.block[self.pos..self.pos + buffered]);
         self.pos += buffered;
         let rest = &mut output[buffered..];
-        let (whole, tail) = rest.split_at_mut(rest.len() / 16 * 16);
-        // Whole blocks 32 at a time, through the cipher's parallel backend.
-        let mut blocks = [aes::Block::default(); 32];
-        for chunk in whole.chunks_mut(16 * blocks.len()) {
-            let blocks = &mut blocks[..chunk.len() / 16];
-            for block in blocks.iter_mut() {
+        // Whole blocks in place, 256 at a time through the cipher's parallel backend: the
+        // counters are written into the output and encrypted there.
+        let (whole, tail) = aes::Block::slice_as_chunks_mut(rest);
+        for chunk in whole.chunks_mut(256) {
+            for block in chunk.iter_mut() {
                 *block = self.counter.to_be_bytes().into();
                 self.counter = self.counter.wrapping_add(1);
             }
-            self.cipher.encrypt_blocks(blocks);
-            for (out, block) in chunk.as_chunks_mut::<16>().0.iter_mut().zip(blocks.iter()) {
-                out.copy_from_slice(block);
-            }
+            self.cipher.encrypt_blocks(chunk);
         }
         if !tail.is_empty() {
             let mut block: aes::Block = self.counter.to_be_bytes().into();

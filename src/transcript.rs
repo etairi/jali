@@ -177,7 +177,7 @@ impl Transcript {
         // Squeezed in pieces of at most 64 KiB: consecutive squeezes continue one stream, so the
         // bytes are those of one squeeze of the whole length.
         let per_piece = (65536 / width).max(1);
-        let mut buf = vec![0u8; per_piece * width];
+        let mut buf = vec![0u8; per_piece.min(count) * width];
         while out.len() < count {
             let n = per_piece.min(count - out.len());
             let piece = &mut buf[..n * width];
