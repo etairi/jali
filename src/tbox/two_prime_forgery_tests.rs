@@ -123,7 +123,7 @@ fn forge(
         let response = if reject {
             range_response(scheme, &matrices, exact, &short, &y, 1, &mut random).unwrap()
         } else {
-            let v = projections(&matrices, exact, &short).unwrap();
+            let v = projections(&matrices, exact, &short, None).unwrap();
             let z: Vec<i128> = abdlop::flatten(&y.values)
                 .unwrap()
                 .iter()

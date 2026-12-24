@@ -43,12 +43,22 @@ Proofs and transcripts are those of 0.4.1, in both modes and with every feature.
   a sum that is full moves its value out and goes on.
 - `aes` is 0.9.4 or later, which encrypts twice as fast on AArch64 as 0.9.3.
 - The constant-time check under Memcheck (`tests/ctgrind.rs`) also covers proofs at moduli of two
-  words, of 70 and 121 bits.
+  words, of 70 and 121 bits, and a relation with an approximate bound of 2<sup>58</sup>.
 - The dependency `side-channel-toolkit` (feature `constant-time` only) is 0.2.6 or a later 0.2
   release, in place of 0.1. What this crate uses of it works as before: the guard sets DIT
   behind the same speculation barrier, and the hooks of the feature `ctgrind` make the same
   client requests on x86-64 and AArch64. The toolkit now depends on `zeroize`, already a
   dependency of this crate.
+
+### Fixed
+
+- With the feature `constant-time`, the prover's time could tell one bit about the witness for
+  statements with a very large approximate bound: whether the largest value was above
+  (2<sup>63</sup> − 1)/n, for the n columns of the projection. The toolbox chose between sums of
+  64 and of 128 bits by that value. The statement's public bound now makes the choice, and the
+  sums of 128 bits take no branch on a value, with the same outputs. The limit is
+  2<sup>57</sup> for 64 columns and 2<sup>51</sup> for 4096, far above the bounds of this crate's
+  parameter sets (at most 3476). `tests/ctgrind.rs` covers such a statement now.
 
 ## [0.4.1] - 2026-11-30
 

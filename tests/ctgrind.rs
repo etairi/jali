@@ -3,15 +3,15 @@
 //! reports every branch and memory address that depends on them. The crate marks public what
 //! the protocols reveal by design (`src/ct.rs`), so that the check passes with no report. The
 //! relations are those of `examples/possession.rs` (plain mode, also at proof moduli of two
-//! words), `examples/extractable.rs` (both modes) and one of `tests/placement.rs` with the forms
-//! that the witness mapping writes in digits (plain mode). Outside Valgrind the test only runs
-//! the operations.
+//! words), `examples/extractable.rs` (both modes), one of `tests/placement.rs` with the forms
+//! that the witness mapping writes in digits (plain mode) and one with a large approximate bound
+//! (plain mode). Outside Valgrind the test only runs the operations.
 #![cfg(feature = "ctgrind")]
 
 use jali::{
     math::{Poly, PolyVec, Ring, U256},
     params::{kyber1024_d64, kyber1024_d64_extraction},
-    statement::{Norm, Statement},
+    statement::{Norm, Placement, Statement},
 };
 use side_channel_toolkit::ctgrind::{running_on_valgrind, secret};
 use std::{collections::BTreeMap, sync::Arc};
@@ -55,6 +55,7 @@ fn provers_under_memcheck() {
     #[cfg(feature = "serde")]
     possession();
     two_words();
+    large_values();
     kyber();
     forms();
     phase("done");
@@ -168,6 +169,52 @@ fn two_words() {
             .verify_bytes([34; 32], &proof, b"ctgrind/wide")
             .unwrap();
     }
+}
+
+/// The relation $`x+s_0=c`$ modulo the proof modulus $`2^{120}+525`$ itself, at degree 64, for a
+/// binary `s` and a block `x` with $`\|x\|_\infty\le2^{58}`$, proven approximately. Its bound is
+/// too large for a projection of its 64 coefficients in 64-bit sums, and `x` has coefficients
+/// above their limit.
+fn large_values() {
+    const BOUND: u64 = 1 << 58;
+    let q = power_plus(120, 525);
+    let ring = Ring::with_modulus(q, 64).unwrap();
+    let mut rng = SplitMix64(0x2567_0b04);
+    let x: Vec<i128> = (0..64)
+        .map(|_| rng.below(2 * BOUND + 1) as i128 - i128::from(BOUND))
+        .collect();
+    assert!(x.iter().any(|x| x.unsigned_abs() > 1 << 57));
+    let s: Vec<Vec<i128>> = (0..10).map(|_| rng.binary(64)).collect();
+    let sum = x.iter().zip(&s[0]).map(|(x, s)| x + s).collect();
+    let mut statement = Statement::new(ring.clone());
+    statement.var("s", 10, Norm::Binary).unwrap();
+    statement
+        .var_placed("x", 1, Norm::Linf(BOUND), Placement::Bdlop)
+        .unwrap();
+    let variable = |name: &str| statement.variable(name, 0).unwrap();
+    let form = variable("x")
+        .add(&variable("s"))
+        .unwrap()
+        .add(&statement.constant(poly(&ring, sum).neg()).unwrap())
+        .unwrap();
+    statement.eq_mod_p(form).unwrap();
+    let req = statement.requirements(64, q).unwrap();
+    let id = "ctgrind-large-values-test-only";
+    let params = fit_wide(&req, id, q, &even_divisors(&q, &FACTORS_120), 64).unwrap();
+    let compiled = statement.compile(params).unwrap();
+    let secret = |c: &Vec<i128>| secret_poly(&ring, c.clone());
+    let witness = BTreeMap::from([
+        ("s".to_string(), s.iter().map(secret).collect()),
+        ("x".to_string(), vec![secret(&x)]),
+    ]);
+    phase("large values: prove (plain)");
+    let proof = compiled
+        .prove_bytes_with_seed([35; 32], &witness, b"ctgrind/large", secret_seed(48))
+        .unwrap();
+    phase("large values: verify");
+    compiled
+        .verify_bytes([35; 32], &proof, b"ctgrind/large")
+        .unwrap();
 }
 
 /// The Kyber-1024 key relation: A w = t, w ternary. t is computed from w before w is marked

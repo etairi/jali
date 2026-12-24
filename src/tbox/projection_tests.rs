@@ -408,18 +408,32 @@ fn combined_rows_equal_the_combination_of_the_rows() {
     }
 }
 
+/// The projections by their definition, in checked arithmetic.
+fn by_definition(matrices: &Projections, exact: bool, values: &[i128]) -> Result<Vec<i128>, Error> {
+    let sum = |i| {
+        let row = matrices.row(exact, i);
+        row.iter().zip(values).try_fold(0i128, |sum, (r, v)| {
+            let term = i128::from(*r).checked_mul(*v).ok_or(Error::Overflow)?;
+            sum.checked_add(term).ok_or(Error::Overflow)
+        })
+    };
+    (0..256).map(sum).collect()
+}
+
 #[test]
 fn projections_equal_the_checked_sums() {
-    // The i64 sums from the packed bytes against the checked i128 row sums, for both blocks:
-    // values at the largest magnitude the i64 sums take, (2^63 - 1) / n for n columns, with
-    // alternating signs, one above it (the checked path), small and random values, widths that
-    // are not multiples of 4 (the checked path), whole and partial blocks and parts of columns, a
-    // value that overflows i128 and a wrong length.
+    // The i64 sums from the packed bytes and the i128 row sums against the checked ones, for
+    // both blocks: values at the largest magnitude the i64 sums take, (2^63 - 1) / n for n
+    // columns, with alternating signs, one above it (the i128 sums), small and random values,
+    // widths that are not multiples of 4 (the i128 sums), whole and partial blocks and parts of
+    // columns, a value that overflows i128, values at the largest magnitude whose sums all fit
+    // it, larger ones, and a wrong length. A public bound that is above the limit, at it or, as
+    // for no valid witness, below the values changes nothing.
     let mut rng = Rng(16);
     for cols in [0usize, 1, 3, 4, 8, 64, 100, 128, 192, 2048, 2052, 4356] {
         let matrices = Projections::for_tests(&[cols as u8; 32], cols, cols);
         let limit = i128::from(i64::MAX) / cols.max(1) as i128;
-        for case in 0..6 {
+        for case in 0..8 {
             let values: Vec<i128> = (0..cols)
                 .map(|j| {
                     let sign = if j % 2 == 0 { 1 } else { -1 };
@@ -429,27 +443,36 @@ fn projections_equal_the_checked_sums() {
                         2 => rng.below(5) as i128 - 2,
                         3 => (rng.below(1 << 62) as i128 % (limit + 1)) * sign,
                         4 => -limit,
-                        _ => {
-                            if j == 0 {
-                                i128::MIN
-                            } else {
-                                sign
-                            }
-                        }
+                        5 if j == 0 => i128::MIN,
+                        5 => sign,
+                        6 => sign * (i128::MAX / cols as i128),
+                        _ => i128::MAX / 2 - j as i128,
                     }
                 })
                 .collect();
             for exact in [true, false] {
+                let expected = by_definition(&matrices, exact, &values);
                 assert_eq!(
-                    projections(&matrices, exact, &values),
                     projections_checked(&matrices, exact, &values),
-                    "cols {cols} case {case} exact {exact}"
+                    expected,
+                    "i128, cols {cols} case {case} exact {exact}"
                 );
+                for bound in [None, Some(0), Some(limit), Some(limit + 1)] {
+                    let bound = bound.map(i128::unsigned_abs);
+                    assert_eq!(
+                        projections(&matrices, exact, &values, bound),
+                        expected,
+                        "cols {cols} case {case} exact {exact} bound {bound:?}"
+                    );
+                }
             }
         }
         let short = vec![1i128; cols.saturating_sub(1)];
         if cols > 0 {
-            assert_eq!(projections(&matrices, true, &short), Err(Error::Dimension));
+            assert_eq!(
+                projections(&matrices, true, &short, None),
+                Err(Error::Dimension)
+            );
             assert_eq!(
                 projections_checked(&matrices, true, &short),
                 Err(Error::Dimension)

@@ -22,13 +22,13 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature none of this is
   claimed, and the work on secrets may take variable time.
 - **Checked under Memcheck.** `tests/ctgrind.rs` (feature `ctgrind`, run by `tools/ctgrind.sh`, a
-  CI job on x86-64 and AArch64 Linux) proves two relations in the plain mode and one in both
+  CI job on x86-64 and AArch64 Linux) proves three relations in the plain mode and one in both
   modes under Valgrind's Memcheck: one with the forms that the witness mapping writes in bits (a
   block with an exact $`\ell_\infty`$ bound, a squared norm with a lower bound, and a constraint of
-  the constant coefficient at another modulus, whose carry the mapping checks by divisibility), and
-  one also at proof moduli of 70 and 121 bits, whose coefficients take two words. The witnesses
-  and the proof seeds are marked undefined, the method of ctgrind: Memcheck reports every branch
-  and memory address that depends on them. The
+  the constant coefficient at another modulus, whose carry the mapping checks by divisibility), one
+  also at proof moduli of 70 and 121 bits, whose coefficients take two words, and one with an
+  approximate bound of $`2^{58}`$. The witnesses and the proof seeds are marked undefined, the
+  method of ctgrind: Memcheck reports every branch and memory address that depends on them. The
   crate marks public what the protocols reveal by design (`src/ct.rs`): the challenges, the
   decisions of rejection sampling and of the samplers, the verdicts of the checks of a witness, the
   commitments and the first messages of an attempt, and the responses that passed rejection
@@ -77,7 +77,14 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   the transformed coefficients of secret polynomials, and the `if` that chose the secret signs of
   the toolbox's range masks into a branch. With the feature `constant-time` the selections now go
   through the `cmov` crate's `csel` on AArch64 as through its `cmov` on x86-64 (`src/ct.rs`), the
-  signs are computed, and the check passes on both targets. On an Apple M4 the
+  signs are computed, and the check passes on both targets. The relation with the bound $`2^{58}`$,
+  added on 2026-12-24, found a choice that depended on the witness, for every statement whose
+  approximate bound is above $`(2^{63}-1)/n`$ for the $`n`$ columns of its projection: the toolbox
+  summed the projections in 64 bits or in 128 by whether the largest value was above that limit, so
+  that the prover's time could tell that much, one bit. With the feature the public bound now makes
+  the choice, as in the witness mapping, and the sums in 128 bits, which branched at every step on
+  an overflow that no checked witness reaches, record it in a flag, with the same outputs. The
+  bounds of this crate's parameter sets, at most 3476, are far below the limit. On an Apple M4 the
   `csel` path made the proofs of 0.4.1 6 % to 12 % slower than the plain comparisons, which
   compiled to `csel` there (the measure with the feature `constant-time`, below). The kernels for
   NEON came after that run. In their assembly (rustc 1.100.1, for an Apple M4 and for AArch64

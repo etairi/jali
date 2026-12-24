@@ -113,6 +113,7 @@ fn approximate_range_rejection_is_exact_for_a_worst_case_witness() {
             &Projections::for_tests(&[seed; 32], values.len(), values.len()),
             false,
             &values,
+            None,
         )
         .unwrap();
         let norm: f64 = v.iter().map(|x| (*x as f64).powi(2)).sum();
@@ -153,6 +154,7 @@ fn approximate_range_rejection_is_exact_at_every_accepted_width() {
                 &Projections::for_tests(&[seed; 32], values.len(), values.len()),
                 false,
                 &values,
+                None,
             )
             .unwrap();
             let norm: f64 = v.iter().map(|x| (*x as f64).powi(2)).sum();

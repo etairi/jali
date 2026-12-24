@@ -197,6 +197,7 @@ fn range_responses_restart_above_q_over_2_and_above_their_bounds() {
             &Projections::for_tests(&seed, values.len(), values.len()),
             false,
             &values,
+            None,
         )
         .unwrap()
         .iter()

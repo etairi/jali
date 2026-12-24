@@ -398,18 +398,31 @@ impl Projections {
 /// $`(2^{63}-1)/n`$ in magnitude, for $`n`$ columns, are summed in `i64` straight from the
 /// packed bytes ([`signed_sums`]), where no partial sum can overflow, the others by
 /// [`projections_checked`].
-fn projections(matrices: &Projections, exact: bool, values: &[i128]) -> Result<Vec<i128>, Error> {
+///
+/// With `bound`, a public bound on the magnitudes that the values keep, the choice depends on it
+/// alone and not on the values, which are the witness's: the feature `constant-time` passes it.
+/// Without, their largest magnitude decides.
+fn projections(
+    matrices: &Projections,
+    exact: bool,
+    values: &[i128],
+    bound: Option<u128>,
+) -> Result<Vec<i128>, Error> {
     let (matrix, cols) = matrices.block(exact);
     if values.len() != cols {
         return Err(Error::Dimension);
     }
-    // The maximum by selections with the feature `constant-time`: the values are the witness's.
-    // The path then depends on whether it reaches the threshold, which witnesses of a valid
-    // statement, far smaller, never do.
-    let max = crate::ct::max_of(values.iter().map(|v| v.unsigned_abs()));
-    if !cols.is_multiple_of(4)
-        || crate::ct::public_bool(max > i64::MAX as u128 / cols.max(1) as u128)
-    {
+    let limit = i64::MAX as u128 / cols.max(1) as u128;
+    let beyond = match bound {
+        Some(bound) if bound > limit => true,
+        // With a bound, whether a value is beyond the limit and so beyond the bound, which no
+        // value of a checked witness is.
+        _ => {
+            let max = crate::ct::max_of(values.iter().map(|v| v.unsigned_abs()));
+            crate::ct::public_bool(max > limit)
+        }
+    };
+    if beyond || !cols.is_multiple_of(4) {
         return projections_checked(matrices, exact, values);
     }
     let words = Secret::new(values.iter().map(|v| *v as i64).collect::<Vec<_>>());
@@ -460,7 +473,8 @@ fn signed_sums(
     }
     sums
 }
-/// [`projections`] row by row in checked `i128` arithmetic, for every width and magnitude.
+/// [`projections`] row by row in `i128`, for every width and magnitude. The matrix is public and
+/// the values may be secret, so masks select the terms and a flag records an overflow.
 fn projections_checked(
     matrices: &Projections,
     exact: bool,
@@ -471,10 +485,18 @@ fn projections_checked(
         if row.len() != values.len() {
             return Err(Error::Dimension);
         }
-        row.iter().zip(values).try_fold(0i128, |sum, (r, v)| {
-            sum.checked_add(i128::from(*r).checked_mul(*v).ok_or(Error::Overflow)?)
-                .ok_or(Error::Overflow)
-        })
+        let (mut sum, mut overflow) = (0i128, false);
+        for (r, v) in row.iter().zip(values) {
+            let (plus, minus) = (-i128::from(*r == 1), -i128::from(*r == -1));
+            let (term, a) = (v & plus).overflowing_sub(v & minus);
+            let (next, b) = sum.overflowing_add(term);
+            (sum, overflow) = (next, overflow | a | b);
+        }
+        // Revealed: an overflow, which the values of a checked witness never reach.
+        if crate::ct::public_bool(overflow) {
+            return Err(Error::Overflow);
+        }
+        Ok(sum)
     };
     // In parallel with the `parallel` feature, in order.
     crate::par::try_map(256, compute_row)
@@ -494,7 +516,13 @@ fn range_response(
     if values.is_empty() {
         return Ok(Some(PolyVec::zero(scheme.ring().clone(), 0)));
     }
-    let mut v = Secret::new(projections(matrices, exact, values)?);
+    // The public bound on the values that the witness check has established: on the Euclidean
+    // norm of the exact block's, on each of the approximate block's.
+    let bound = cfg!(feature = "constant-time").then(|| match exact {
+        true => scheme.checked.exact_alpha_squared.isqrt(),
+        false => u128::from(scheme.parameters.linf_bound),
+    });
+    let mut v = Secret::new(projections(matrices, exact, values, bound)?);
     for x in v.iter_mut() {
         *x *= sign;
     }
