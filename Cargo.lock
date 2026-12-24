@@ -892,9 +892,12 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "side-channel-toolkit"
-version = "0.1.0"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e10181d5a443e9389d63123af2698f226db84f3330e762f4f4cfd5431205502"
+checksum = "dc3729e2f68fc8302d4e753753002288e0b5f187629afd47bbfc7680700aacdb"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "slab"

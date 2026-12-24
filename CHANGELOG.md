@@ -3,6 +3,18 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
+## [Unreleased]
+
+Proofs and transcripts are those of 0.4.1, in both modes and with every feature.
+
+### Changed
+
+- The dependency `side-channel-toolkit` (feature `constant-time` only) is 0.2.6 or a later 0.2
+  release, in place of 0.1. What this crate uses of it works as before: the guard sets DIT
+  behind the same speculation barrier, and the hooks of the feature `ctgrind` make the same
+  client requests on x86-64 and AArch64. The toolkit now depends on `zeroize`, already a
+  dependency of this crate.
+
 ## [0.4.1] - 2026-11-30
 
 Proofs and transcripts are those of 0.4.0, in both modes and with every feature.
