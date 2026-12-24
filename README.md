@@ -9,7 +9,9 @@ variables with norm bounds, degree lowering, modulus lifting with carries, const
 several moduli, ℓ<sub>∞</sub> bounds and subring variables. An optional straight-line
 extractable mode adds Katsumata's transform, so that an extractor holding a trapdoor recovers the
 witness from a single proof, without rewinding. A separate module implements LaBRADOR (Beullens
-and Seiler), a succinct proof system for dot-product constraints, which is not zero knowledge.
+and Seiler), a succinct proof system for dot-product constraints, which is not zero knowledge,
+and another the polynomial commitment of RoKoko (Klooß, Lai, Nguyen, Osadnik and Tucci), with
+proofs of evaluation of about 110 KB, which is not zero knowledge either.
 
 ## Status
 
@@ -216,7 +218,7 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 | `constant-time` | Off by default ([constant time](#constant-time)). The measures against timing side channels that cost time: the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from 128 bits of the uniform value in a fixed sequence of operations, the rejection tests compute their exponential in a fixed number of steps, products with secret polynomials take one path whatever their shape, the witness mapping chooses its path from public bounds, and the arithmetic's conditional subtractions are conditional moves on x86 and AArch64 and reductions use a reciprocal instead of a division. The provers and their parallel tasks run with Arm's DIT set, through side-channel-toolkit. Without it these run in variable time, with the same proofs. About twice the sampler's time, and 29 % to 58 % of a proof on an Apple M4 (`docs/security.md`). |
 | `ctgrind` | Memcheck's constant-time check of the provers (`tests/ctgrind.rs`, run under Valgrind by `tools/ctgrind.sh`): the crate marks public what the protocols reveal by design (the challenges, the decisions of rejection sampling, the verdicts of checks, the commitments, first messages and accepted responses), so that the check fails on any other branch or memory address that depends on a witness or a seed. It passes with no report. Implies `constant-time`. Without Valgrind the marks do nothing. |
 | `zeroize` | On by default. The wiping of secrets that happens by itself: on drop (coefficients, residues and transforms, sponge and PRG states, sampler buffers, the AES key schedule through the `zeroize` features of `aes` and `ctr`) and of the scratch buffers of an operation. Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe either way. Without it proving is faster and leaves secrets in freed memory. |
-| `simd` | On by default. Kernels for x86-64 and AArch64, chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset. The products of the rings of the LNP22 proofs with moduli below 2<sup>126</sup> and of every LaBRADOR ring run in lanes of 32 bits, over primes below 2<sup>31</sup>/3, with AVX2 or NEON, and with AVX-512 IFMA over primes below 2<sup>51</sup> (in LNP22 rings where no more of these are needed than primes of 62 bits, at most four). Those of the larger rings, and LaBRADOR's operations by coefficient, run with AVX-512F and AVX-512DQ, LaBRADOR's projection with AVX-512BW or AVX2, its column sums with AVX2, and the Keccak permutation with BMI1 and BMI2. The outputs are those of the scalar code, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. |
+| `simd` | On by default. Kernels for x86-64 and AArch64, chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset. The products of the rings of the LNP22 proofs with moduli below 2<sup>126</sup> and of every LaBRADOR ring run in lanes of 32 bits, over primes below 2<sup>31</sup>/3, with AVX2 or NEON, and with AVX-512 IFMA over primes below 2<sup>51</sup> (in LNP22 rings where no more of these are needed than primes of 62 bits, at most four). Those of the larger rings, and LaBRADOR's operations by coefficient, run with AVX-512F and AVX-512DQ, LaBRADOR's projection with AVX-512BW or AVX2, its column sums with AVX2, and the Keccak permutation with BMI1 and BMI2. The outputs are those of the scalar code, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. RoKoko's transforms, products, sums of products and folds run with AVX-512 IFMA, and its projections with AVX-512F or NEON. |
 
 `simd` and `zeroize` are the default features. None of the features changes a proof.
 
@@ -304,6 +306,15 @@ LaBRADOR's proofs take 0.47 to 0.52 and 0.46 to 0.55 on the M4, and 0.16 to 0.21
 on the EPYC (one thread, the least of 6 to 12 runs, alternating with those of 0.4.1, rustc 1.100,
 24 December 2026, both machines under other load).
 
+RoKoko's polynomial commitment (module `rokoko`, `docs/rokoko.md`), against the authors'
+implementation from 2<sup>22</sup> to 2<sup>30</sup> coefficients on an Intel Xeon Platinum 8581C
+with AVX-512 IFMA (medians of three runs): committing takes 0.57 to 0.91 of its time, proving
+0.84 to 1.11 (its time counting a check of its claims, 4 ms to 1 s, and 0.96 to 1.14 without
+it), verifying 0.94 to 1.15 (its time counting its decoding of the proof), with 38 to 61 % of its
+memory. On an Apple M4, from 2<sup>22</sup> to 2<sup>26</sup> coefficients: 0.59 to 0.63 to
+commit, 0.25 to 0.42 to prove and 0.31 to 0.34 to verify. One thread, alternating runs, 24
+December 2026.
+
 ## Documentation
 
 - [Protocol and statement compiler](https://github.com/etairi/jali/blob/main/docs/protocol.md)
@@ -311,6 +322,7 @@ on the EPYC (one thread, the least of 6 to 12 runs, alternating with those of 0.
   derivation](https://github.com/etairi/jali/blob/main/docs/encodings.md)
 - [Parameters](https://github.com/etairi/jali/blob/main/docs/parameters.md)
 - [LaBRADOR](https://github.com/etairi/jali/blob/main/docs/labrador.md)
+- [RoKoko](https://github.com/etairi/jali/blob/main/docs/rokoko.md)
 - [Security notes](https://github.com/etairi/jali/blob/main/docs/security.md)
 - [Parameter tool](https://github.com/etairi/jali/blob/main/tools/README.md)
 - [Contributing: tests, oracles and
@@ -328,6 +340,9 @@ docs.rs does.
   numbers in this crate refer.
 - W. Beullens and G. Seiler. LaBRADOR: Compact Proofs for R1CS from Module-SIS. CRYPTO 2023.
   Cryptology ePrint Archive, Paper 2022/1341. (The `labrador` module.)
+- M. Klooß, R. W. F. Lai, N. K. Nguyen, M. Osadnik and L. Tucci. RoKoko: Lattice-based Succinct
+  Arguments, a Committed Refinement. Cryptology ePrint Archive, Paper 2026/575. (The `rokoko`
+  module.)
 - S. Katsumata. A New Simple Technique to Bootstrap Various Lattice Zero-Knowledge Proofs to QROM
   Secure NIZKs. CRYPTO 2021. Full version: Cryptology ePrint Archive, Paper 2021/927. (The
   extractable mode.)

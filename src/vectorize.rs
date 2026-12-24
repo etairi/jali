@@ -27,3 +27,14 @@ pub(crate) fn vectorize<V: Vectorize>(op: V) -> V::Output {
     };
     op.run()
 }
+
+/// `op.run()`, compiled for AVX-512 where the processor has it, else as [`vectorize`].
+#[inline]
+pub(crate) fn vectorize_wide<V: Vectorize>(op: V) -> V::Output {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    let op = match crate::simd::run_avx512(op) {
+        Ok(output) => return output,
+        Err(op) => op,
+    };
+    vectorize(op)
+}

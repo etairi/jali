@@ -3,6 +3,30 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
+## [Unreleased]
+
+The proofs and transcripts of LNP22 and LaBRADOR are those of 0.4.2.
+
+### Added
+
+- The module `rokoko`: the polynomial commitment of RoKoko (Klooß, Lai, Nguyen, Osadnik and
+  Tucci, ePrint 2026/575) over Z<sub>q</sub>[X]/(X<sup>128</sup> + 1), q = 2<sup>50</sup> - 2687,
+  with the parameter sets of the authors' implementation for 2<sup>22</sup> to 2<sup>30</sup>
+  coefficients (`Size`): `PublicParams`, `Prover::commit` and `Prover::prove`, `verify`, and the
+  encodings of `Commitment` and `Proof`. Not zero knowledge, and the commitment does not hide.
+  The transcript (tag `JALI-V02-ROKOKO-C1-SHAKE128`) absorbs the statement first. Kernels for
+  AVX-512 IFMA, AVX-512F and NEON (feature `simd`) return the scalar code's results, among them
+  one that generates the verifier's projection matrices with VAES and combines their rows in
+  registers.
+  `docs/rokoko.md` describes the protocol, its departures from the paper and from the authors'
+  code, its security notes and measurements against that code.
+
+### Changed
+
+- The public AES stream encrypts its counter blocks in place, 256 at a time, with the same bytes.
+- Squeezing integers from a transcript allocates a buffer of the size asked for, not of 64 KiB,
+  with the same bytes.
+
 ## [0.4.2] - 2026-12-24
 
 Proofs and transcripts are those of 0.4.1, in both modes and with every feature.

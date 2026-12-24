@@ -51,12 +51,14 @@ pub(crate) enum Protocol {
     Evaluation,
     /// A LaBRADOR proof (`labrador::prove`).
     Labrador,
+    /// A RoKoko evaluation proof (`rokoko::prove`).
+    Rokoko,
 }
 
 impl Protocol {
     /// Every protocol, for the tests of the tags.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Toolbox,
         Self::ToolboxExtractable,
         Self::Opening,
@@ -64,6 +66,7 @@ impl Protocol {
         Self::ManyQuadratic,
         Self::Evaluation,
         Self::Labrador,
+        Self::Rokoko,
     ];
 
     /// The ASCII part of the tag: the crate, the transcript version `V02`, the argument, the
@@ -79,6 +82,7 @@ impl Protocol {
             Self::ManyQuadratic => b"JALI-V02-LNP22-QUAD-MANY-C1-SHAKE128",
             Self::Evaluation => b"JALI-V02-LNP22-QUAD-EVAL-C1-SHAKE128",
             Self::Labrador => b"JALI-V02-LABRADOR-C1-SHAKE128",
+            Self::Rokoko => b"JALI-V02-ROKOKO-C1-SHAKE128",
         }
     }
 }

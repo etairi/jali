@@ -2,7 +2,9 @@
 //! whether a kernel ran, so that the scalar code runs where none does.
 use super::ifma::{self, IfmaPlan};
 use super::{CrtConstants, ResidueConstants, scalar_forced};
-use super::{bytes_avx512, keccak_bmi, modular_avx512, ntt_avx512, rns_avx512};
+use super::{
+    bytes_avx512, keccak_bmi, modular_avx512, ntt_avx512, rns_avx512, rokoko_avx512, rokoko_ifma,
+};
 use crate::vectorize::Vectorize;
 use std::sync::OnceLock;
 
@@ -323,4 +325,268 @@ pub(crate) fn inverse_mont(t: &NttTables<'_>, a: &mut [u64]) -> bool {
         return true;
     }
     false
+}
+
+/// RoKoko (`rokoko::commit::Acc`): `sums += sum_t a_t ⊙ b_t` for `n` slot vectors modulo
+/// $`2^{50}-2687`$ at strides `sa` and `sb`, as 128-bit lanes congruent to the scalar sums, when
+/// the IFMA kernels run and the shapes fit: `true` if done, `false` (nothing changed)
+/// otherwise.
+#[inline]
+pub(crate) fn rokoko_mac(
+    sums: &mut [u128],
+    a: &[u64],
+    sa: usize,
+    b: &[u64],
+    sb: usize,
+    n: usize,
+) -> bool {
+    let fits = sums.len() == 128
+        && (n == 0
+            || ((n - 1).checked_mul(sa).is_some_and(|x| x + 128 <= a.len())
+                && (n - 1).checked_mul(sb).is_some_and(|x| x + 128 <= b.len())));
+    if fits && ifma() {
+        // SAFETY: the processor has AVX-512F and AVX-512 IFMA (`ifma`), and the kernel reads
+        // only the elements whose bounds are checked here (and asserts them again).
+        unsafe { rokoko_ifma::mac(sums, a, sa, b, sb, n) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: `out = a ⊙ b` for one slot vector each, as `rokoko_mac`.
+#[inline]
+pub(crate) fn rokoko_mul(a: &[u64], b: &[u64], out: &mut [u64]) -> bool {
+    if a.len() == 128 && b.len() == 128 && out.len() == 128 && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the lengths checked here.
+        unsafe { rokoko_ifma::mul(a, b, out) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: fix one variable of a table of slot vectors, `t[p] = t[2p] + f (t[2p+1] - t[2p])`
+/// for `p < half` and $`f=f_0+f_1Y`$, as `rokoko_mac`.
+#[inline]
+pub(crate) fn rokoko_fold(t: &mut [u64], half: usize, f0: u64, f1: u64) -> bool {
+    if half.checked_mul(256).is_some_and(|x| x <= t.len()) && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the length checked here.
+        unsafe { rokoko_ifma::fold(t, half, f0, f1) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: `out = a f` for the embedding of the field element `f0 + f1 Y` (residues), as
+/// `rokoko_mac`.
+#[inline]
+pub(crate) fn rokoko_mul_scalar(a: &[u64], f0: u64, f1: u64, out: &mut [u64]) -> bool {
+    if a.len() == 128 && out.len() == 128 && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the lengths checked here.
+        unsafe { rokoko_ifma::mul_scalar(a, f0, f1, out) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: [`rokoko_fold`] out of place, `out[p] = t[2p] + f (t[2p+1] - t[2p])`.
+#[inline]
+pub(crate) fn rokoko_fold_into(t: &[u64], out: &mut [u64], half: usize, f0: u64, f1: u64) -> bool {
+    let fits = half
+        .checked_mul(256)
+        .is_some_and(|x| x <= t.len() && x / 2 <= out.len());
+    if fits && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the lengths checked here.
+        unsafe { rokoko_ifma::fold_into(t, out, half, f0, f1) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: the sums of a sumcheck round, `c0 += a[2p] ⊙ w[2p]` and
+/// `c2 += (a[2p+1] - a[2p]) ⊙ (w[2p+1] - w[2p])` over `p < half`, as `rokoko_mac`.
+#[inline]
+pub(crate) fn rokoko_round_sums(
+    a: &[u64],
+    w: &[u64],
+    half: usize,
+    c0: &mut [u128],
+    c2: &mut [u128],
+) -> bool {
+    let fits = half
+        .checked_mul(256)
+        .is_some_and(|x| x <= a.len() && x <= w.len());
+    if fits && c0.len() == 128 && c2.len() == 128 && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the lengths checked here.
+        unsafe { rokoko_ifma::round_sums(a, w, half, c0, c2) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: `sums[k] += c ⊙ w[k]` for `k < count` in the halves layout of the kernel (256 words
+/// per `k`), as `rokoko_mac`; at most 2048 calls on the same sums.
+#[inline]
+pub(crate) fn rokoko_axpy(sums: &mut [u64], c: &[u64], w: &[u64], count: usize) -> bool {
+    let fits = c.len() == 128
+        && count.checked_mul(128).is_some_and(|x| x <= w.len())
+        && count.checked_mul(256).is_some_and(|x| x <= sums.len());
+    if fits && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the lengths checked here.
+        unsafe { rokoko_ifma::axpy(sums, c, w, count) };
+        return true;
+    }
+    false
+}
+
+/// The output of `op` from its code compiled for AVX-512 (F, BW, DQ and VL), or `op` back where
+/// that does not run.
+#[inline]
+pub(crate) fn run_avx512<V: Vectorize>(op: V) -> Result<V::Output, V> {
+    /// `op.run()` inlined, and so compiled for these instructions.
+    #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl")]
+    fn run<V: Vectorize>(op: V) -> V::Output {
+        op.run()
+    }
+    if avx512bw() && std::is_x86_feature_detected!("avx512vl") {
+        // SAFETY: the processor has the instructions (checked here), and `run` is safe code.
+        Ok(unsafe { run(op) })
+    } else {
+        Err(op)
+    }
+}
+
+pub(crate) use super::rokoko_ifma::SlotTables as RokokoSlotTables;
+
+/// RoKoko: the slots of the coefficients `f` with the IFMA kernel, as `rokoko_mac`.
+#[inline]
+pub(crate) fn rokoko_to_slots(t: &RokokoSlotTables, f: &[u64], out: &mut [u64]) -> bool {
+    if f.len() == 128 && out.len() == 128 && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the lengths checked here.
+        unsafe { rokoko_ifma::to_slots(t, f, out) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: the coefficients of the slots `a` with the IFMA kernel, as `rokoko_mac`.
+#[inline]
+pub(crate) fn rokoko_from_slots(t: &RokokoSlotTables, a: &[u64], out: &mut [u64]) -> bool {
+    if a.len() == 128 && out.len() == 128 && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the lengths checked here.
+        unsafe { rokoko_ifma::from_slots(t, a, out) };
+        return true;
+    }
+    false
+}
+
+/// RoKoko: the digit planes of `f` in slots, fused, as `rokoko_mac`: the largest centred
+/// magnitude of `f` (`u64::MAX` if one is not a residue) if the kernel ran.
+#[inline]
+pub(crate) fn rokoko_decompose_to_slots(
+    t: &RokokoSlotTables,
+    f: &[u64],
+    b: u32,
+    chunks: usize,
+    out: &mut [u64],
+    stride: usize,
+) -> Option<u64> {
+    let fits = f.len() == 128
+        && (1..=16).contains(&chunks)
+        && b >= 1
+        && b * chunks as u32 <= 62
+        && (chunks - 1)
+            .checked_mul(stride)
+            .is_some_and(|x| x + 128 <= out.len());
+    if fits && ifma() {
+        // SAFETY: as in `rokoko_mac`, with the shapes checked here.
+        return Some(unsafe { rokoko_ifma::decompose_to_slots(t, f, b, chunks, out, stride) });
+    }
+    None
+}
+
+/// RoKoko: the ternary projection `out[(s * rows + k) * 16 + l] = sum_i J[k][i]
+/// data[offsets[s] + i * stride + l]` with the AVX-512 kernel, `J` given by its selections
+/// (`rokoko::project::Selections`): `Some` if the kernel ran, `None` where it does not or the
+/// shapes do not fit.
+pub(crate) fn rokoko_project(
+    sel: &[u16],
+    rows: usize,
+    cols: usize,
+    data: &[i32],
+    offsets: &[usize],
+    stride: usize,
+) -> Option<Vec<i32>> {
+    if !avx512() || cols == 0 || cols % 16 != 0 || sel.len() != cols / 16 * rows * 4 {
+        return None;
+    }
+    let reach = (cols - 1).checked_mul(stride)?.checked_add(16)?;
+    let fits = offsets
+        .iter()
+        .all(|&o| o.checked_add(reach).is_some_and(|e| e <= data.len()));
+    if !fits || sel.iter().any(|&v| v >= rokoko_avx512::SELECTIONS) {
+        return None;
+    }
+    let mut out = vec![0i32; offsets.len() * rows * 16];
+    // SAFETY: the processor has AVX-512F (`avx512`), and the selections, shapes and offsets
+    // are checked here as the kernel requires.
+    unsafe { rokoko_avx512::project(sel, rows, cols, data, offsets, stride, &mut out) };
+    Some(out)
+}
+
+/// Whether the processor has VAES and AES-NI besides AVX-512, for `rokoko_combine2_stream`.
+fn vaes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        avx512()
+            && std::is_x86_feature_detected!("avx512bw")
+            && std::is_x86_feature_detected!("vaes")
+            && std::is_x86_feature_detected!("aes")
+    })
+}
+
+/// RoKoko: the row combinations `out_w[i] = sum_k J[k][i] w_w[k] mod q` of a ternary matrix
+/// stored by columns (`rokoko::sample::TernaryMatrix`), by the nibble tables of the weights
+/// (`tables[(2n + w) * 16 + m]`, residues), with the AVX-512 kernel: `true` if it ran.
+pub(crate) fn rokoko_combine2_bytes(
+    bytes: &[u8],
+    cols: usize,
+    tables: &[u64],
+    out0: &mut [u64],
+    out1: &mut [u64],
+) -> bool {
+    let fits = cols.is_multiple_of(rokoko_avx512::TILE)
+        && cols.checked_mul(64).is_some_and(|n| n <= bytes.len())
+        && tables.len() == 2048
+        && out0.len() == cols
+        && out1.len() == cols;
+    if !fits || !avx512() {
+        return false;
+    }
+    // SAFETY: the processor has AVX-512F and AVX-512DQ (`avx512`), and the shapes are checked
+    // here as the kernel requires.
+    unsafe { rokoko_avx512::combine2_bytes(bytes, cols, tables, out0, out1) };
+    true
+}
+
+/// RoKoko: [`rokoko_combine2_bytes`] for the matrix of the AES-256 keystream of `key` and
+/// `domain` (`rand::PublicStream`), generated by VAES in the kernel: `true` if it ran.
+pub(crate) fn rokoko_combine2_stream(
+    key: &[u8; 32],
+    domain: u64,
+    cols: usize,
+    tables: &[u64],
+    out0: &mut [u64],
+    out1: &mut [u64],
+) -> bool {
+    let fits = cols.is_multiple_of(rokoko_avx512::TILE)
+        && tables.len() == 2048
+        && out0.len() == cols
+        && out1.len() == cols;
+    if !fits || !vaes() {
+        return false;
+    }
+    // SAFETY: the processor has AVX-512F, DQ and BW, VAES and AES-NI (`vaes`), and the shapes
+    // are checked here as the kernel requires.
+    unsafe { rokoko_avx512::combine2_stream(key, domain, cols, tables, out0, out1) };
+    true
 }

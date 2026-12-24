@@ -22,6 +22,6 @@ pub(crate) use prg::ReadAhead;
 #[cfg(test)]
 pub(crate) use prg::stream_log;
 pub use prg::{AesPrg, ByteStream, ShakePrg, domain};
-pub(crate) use prg::{PublicAes, secret};
+pub(crate) use prg::{PublicAes, PublicStream, secret};
 pub use uniform::{autostable, binomial, bounded, uniform, uniform_u256};
 pub(crate) use uniform::{bits, public_poly, uniform_poly};
