@@ -49,7 +49,7 @@ serde_json = { version = "1.0.100", optional = true }
 rayon = { version = "1.3", optional = true }
 # Arm's data-independent timing (DIT) around the provers and the commitment, with the feature
 # `constant-time`: a guard that sets it where the processor has it and restores it after.
-side-channel-toolkit = { version = "0.2.6", optional = true, default-features = false, features = ["std"] }
+side-channel-toolkit = { version = "0.2.7", optional = true, default-features = false, features = ["std"] }
 
 [dev-dependencies]
 hex = "0.4"

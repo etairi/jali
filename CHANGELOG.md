@@ -44,7 +44,7 @@ Proofs and transcripts are those of 0.4.1, in both modes and with every feature.
 - `aes` is 0.9.4 or later, which encrypts twice as fast on AArch64 as 0.9.3.
 - The constant-time check under Memcheck (`tests/ctgrind.rs`) also covers proofs at moduli of two
   words, of 70 and 121 bits, and a relation with an approximate bound of 2<sup>58</sup>.
-- The dependency `side-channel-toolkit` (feature `constant-time` only) is 0.2.6 or a later 0.2
+- The dependency `side-channel-toolkit` (feature `constant-time` only) is 0.2.7 or a later 0.2
   release, in place of 0.1. What this crate uses of it works as before: the guard sets DIT
   behind the same speculation barrier, and the hooks of the feature `ctgrind` make the same
   client requests on x86-64 and AArch64. The toolkit now depends on `zeroize`, already a
