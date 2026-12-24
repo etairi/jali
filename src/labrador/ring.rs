@@ -1,51 +1,142 @@
 //! Arithmetic in $`\mathcal R_q=\mathbb Z_q[X]/(X^d+1)`$ for a prime $`q\equiv5\pmod8`$ below
 //! $`2^{62}`$, the single-precision setting of LaBRADOR (BS23 §2, §6.1).
 //!
-//! Coefficients are canonical `u64` residues in $`[0,q)`$. Products go through the negacyclic
-//! NTTs of [`crate::math::ntt`] over the first $`k`$ primes of [`NTT_PRIMES`], in Montgomery
-//! form, and back through the exact CRT of the crate ([`SmallCrt`]), applied to centred
-//! operands: each product coefficient of two centred polynomials is a sum of $`d`$ terms of
-//! magnitude at most $`((q-1)/2)^2`$. The ring takes the least $`k`$ for which the product
-//! $`P`$ of its primes satisfies $`P/2>2^{32}d((q-1)/2)^2`$, so that up to $`2^{32}`$ products
-//! accumulated in the transform domain reconstruct exactly: two primes for $`q<2^{40}`$ at
-//! $`d\le256`$, three up to $`2^{62}`$. Where the IFMA kernels run, the ring takes instead the
-//! fewest of the four 51-bit primes of `IFMA_PRIMES` that meet the same bound (two up to
-//! $`2^{33}`$, four near $`2^{62}`$): the CRT gives the same coefficients. This arithmetic is
+//! Coefficients are canonical `u64` residues in $`[0,q)`$. Products of centred operands go
+//! through negacyclic transforms over the integers modulo a few primes and back through an exact
+//! CRT, so that a coefficient does not depend on the primes. There are three transform domains
+//! ([`Backend`]): the 62-bit primes of [`NTT_PRIMES`] with the transforms of
+//! [`crate::math::ntt`] everywhere, and with the feature `simd` the 51-bit primes of the AVX-512
+//! IFMA kernels and the primes below $`2^{31}/3`$ of the AVX2 and NEON kernels, where the
+//! processor has them. A ring takes the first that runs, over as few primes as let a sum hold
+//! [`MIN_CAPACITY`] products, and a sum of more is split ([`HatSums`]). This arithmetic is
 //! separate from the 256-bit arithmetic of the LNP22 proofs, which it does not change.
 use crate::{
     Error,
     math::{
-        SmallCrt,
+        Backend, Lanes, SmallCrt, U256,
         int::is_prime,
         ntt::{NttPlan, add_mod, mul_mod, pow_mod, shoup, shoup_mul, sub_mod},
     },
     params::moduli::NTT_PRIMES,
+    wipe::Secret,
 };
 use std::sync::Arc;
+
+mod sums;
+
+pub(crate) use sums::HatSums;
 
 /// Moduli must exceed $`2^{16}`$.
 pub const MIN_MODULUS: u64 = 1 << 16;
 /// Moduli must be below $`2^{62}`$: centred residues and their differences stay within `i64`,
-/// Shoup products within `u64`, and three transform primes reconstruct $`2^{32}`$ accumulated
-/// products exactly (the rule of [`Rq::new`]).
+/// and Shoup products within `u64`.
 pub const MAX_MODULUS_BITS: u32 = 62;
 
-/// The ring $`\mathbb Z_q[X]/(X^d+1)`$ with its transform plans and CRT constants.
+/// The products that a sum in the transform domain must hold at least, by which a ring takes its
+/// primes. A sum that is full moves its value out ([`HatSums`]), at the cost of an inverse
+/// transform for each prime and a CRT, little against 64 products, and one prime fewer makes
+/// every transform cheaper.
+const MIN_CAPACITY: u32 = 64;
+
+/// How many products of two centred polynomials a sum may hold over `primes`, rounded down to a
+/// power of two, at most $`2^{31}`$, zero if not even one: a coefficient of $`n`$ products is an
+/// integer of at most $`nd((q-1)/2)^2`$ in magnitude, and the CRT takes integers up to
+/// $`\frac{49}{100}P`$ for the product $`P`$ of the primes.
+fn capacity(q: u64, d: usize, primes: &[u64]) -> u32 {
+    let limit = primes.iter().fold(U256::from_u64(49), |acc, p| {
+        acc.wrapping_mul(&U256::from_u64(*p))
+    });
+    let half = u128::from(q / 2);
+    let one = U256::from_u128(half * half).wrapping_mul(&U256::from_u64(100 * d as u64));
+    let doublings = (0..32).take_while(|c| one.shl_vartime(*c) <= limit).count();
+    if doublings == 0 {
+        0
+    } else {
+        1 << (doublings - 1)
+    }
+}
+
+/// The least number of the primes `primes`, in order, over which a sum holds at least
+/// [`MIN_CAPACITY`] products, and how many it holds.
+fn fewest(q: u64, d: usize, primes: &[u64]) -> Option<(usize, u32)> {
+    (1..=primes.len())
+        .map(|k| (k, capacity(q, d, &primes[..k])))
+        .find(|(_, capacity)| *capacity >= MIN_CAPACITY)
+}
+
+/// The plans, constants and CRT of a ring's [`Backend`].
+#[derive(Debug)]
+enum Domain {
+    /// Residues in words, in Montgomery form with $`R=2^{52}`$, and $`q\bmod p`$ for each prime
+    /// $`p`$.
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    Ifma {
+        plans: Vec<crate::simd::IfmaPlan>,
+        q_mod_p: Vec<u64>,
+        crt: SmallCrt,
+    },
+    Lanes(Lanes),
+    /// Residues in words, in Montgomery form with $`R=2^{64}`$.
+    Words {
+        plans: Vec<NttPlan>,
+        crt: SmallCrt,
+    },
+}
+
+/// The plans of degree `d` for the first `k` of `primes`, given with primitive 2048-th roots.
+fn plans(primes: &[(u64, u64)], k: usize, d: usize) -> Result<Vec<NttPlan>, Error> {
+    primes[..k]
+        .iter()
+        .map(|(p, root)| NttPlan::new(*p, d, pow_mod(*root, (1024 / d) as u64, *p)))
+        .collect()
+}
+
+impl Domain {
+    /// The domain of `backend` with the products that a sum holds there, `None` where the
+    /// backend does not run.
+    fn new(q: u64, d: usize, backend: Backend) -> Result<Option<(Self, u32)>, Error> {
+        let of = |primes: &[(u64, u64)]| {
+            let primes: Vec<u64> = primes.iter().map(|(p, _)| *p).collect();
+            fewest(q, d, &primes).map(|(k, capacity)| (k, capacity, SmallCrt::new(q, &primes[..k])))
+        };
+        Ok(match backend {
+            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+            Backend::Ifma => {
+                use crate::simd::{IFMA_PRIMES, IfmaPlan};
+                let Some((k, capacity, crt)) = of(&IFMA_PRIMES).filter(|_| crate::simd::ifma())
+                else {
+                    return Ok(None);
+                };
+                let plans = plans(&IFMA_PRIMES, k, d)?;
+                let domain = Self::Ifma {
+                    q_mod_p: plans.iter().map(|t| q % t.modulus()).collect(),
+                    plans: plans.into_iter().map(IfmaPlan::new).collect(),
+                    crt,
+                };
+                Some((domain, capacity))
+            }
+            Backend::Lanes => fewest(q, d, &Lanes::primes()).and_then(|(k, capacity)| {
+                Lanes::new(q, d, k).map(|lanes| (Self::Lanes(lanes), capacity))
+            }),
+            Backend::Words => match of(&NTT_PRIMES) {
+                Some((k, capacity, crt)) => {
+                    let plans = plans(&NTT_PRIMES, k, d)?;
+                    Some((Self::Words { plans, crt }, capacity))
+                }
+                None => None,
+            },
+        })
+    }
+}
+
+/// The ring $`\mathbb Z_q[X]/(X^d+1)`$ with its transform domain.
 #[derive(Debug)]
 pub struct Rq {
     q: u64,
     d: usize,
-    plans: Vec<NttPlan>,
-    /// The IFMA tables of the plans, when the ring takes the primes of `IFMA_PRIMES`: where the
-    /// IFMA kernels run, as many of those primes as reconstruct exactly (two for $`q<2^{32}`$,
-    /// four near $`2^{62}`$). Every transform, product and inverse then goes through them
-    /// (Montgomery form with $`R=2^{52}`$). Empty otherwise.
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    ifma: Vec<crate::simd::IfmaPlan>,
-    /// $`q\bmod p`$ for each IFMA prime $`p`$, for the centred residues when $`q\ge2p`$.
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    ifma_q: Vec<u64>,
-    crt: SmallCrt,
+    domain: Domain,
+    /// The products that a sum in the transform domain may hold ([`capacity`]).
+    capacity: u32,
     /// The Shoup constant of the multiplier one: remainders of one word without a division.
     one_shoup: u64,
     /// $`2^{64}\bmod q`$ with its Shoup constant: remainders of two words without a division.
@@ -67,62 +158,35 @@ impl Rq {
     /// $`2^{16}<q<2^{62}`$. Then $`X^d+1`$ splits into two irreducible factors modulo $`q`$,
     /// the setting of BS23 §2.
     pub fn new(q: u64, d: usize) -> Result<Arc<Self>, Error> {
-        Self::with_primes(q, d, false)
+        for backend in Backend::ALL {
+            if let Some(ring) = Self::on(q, d, *backend)? {
+                return Ok(ring);
+            }
+        }
+        Err(Error::Parameter("LaBRADOR modulus"))
     }
 
-    /// Test only: the ring of [`Rq::new`] on the primes of `NTT_PRIMES` even where the IFMA
-    /// kernels run, the reference of the IFMA transforms.
-    #[cfg(all(test, feature = "simd", target_arch = "x86_64"))]
-    pub(crate) fn new_word(q: u64, d: usize) -> Result<Arc<Self>, Error> {
-        Self::with_primes(q, d, true)
-    }
-
-    #[cfg_attr(
-        not(all(feature = "simd", target_arch = "x86_64")),
-        allow(unused_variables)
-    )]
-    fn with_primes(q: u64, d: usize, word_only: bool) -> Result<Arc<Self>, Error> {
+    /// The ring of [`Rq::new`] on `backend`, if that runs here.
+    pub(crate) fn on(q: u64, d: usize, backend: Backend) -> Result<Option<Arc<Self>>, Error> {
         if !matches!(d, 64 | 128 | 256) {
             return Err(Error::Parameter("LaBRADOR ring degree"));
         }
         if q <= MIN_MODULUS || q >= 1 << MAX_MODULUS_BITS || q % 8 != 5 || !is_prime(q) {
             return Err(Error::Parameter("LaBRADOR modulus"));
         }
-        let q_bits = 64 - q.leading_zeros();
-        // The largest accumulated magnitude is below 2^(32 + log2 d + 2 q_bits - 2). Every
-        // prime of NTT_PRIMES exceeds 2^61, so k primes give P/2 > 2^(61k - 1).
-        let need = 30 + d.trailing_zeros() + 2 * q_bits;
-        let k = (need + 1).div_ceil(61) as usize;
-        debug_assert!(61 * k as u32 > need && k <= NTT_PRIMES.len());
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        let ifma = if word_only {
-            Vec::new()
-        } else {
-            ifma_plans(d, need)?
+        let Some((domain, capacity)) = Domain::new(q, d, backend)? else {
+            return Ok(None);
         };
-        let mut plans = Vec::with_capacity(k);
-        for (p, root) in NTT_PRIMES.iter().take(k) {
-            plans.push(NttPlan::new(*p, d, pow_mod(*root, (1024 / d) as u64, *p))?);
-        }
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        if !ifma.is_empty() {
-            plans = ifma.iter().map(|t| t.plan.clone()).collect();
-        }
-        let primes: Vec<u64> = plans.iter().map(NttPlan::modulus).collect();
         let wrap = ((1u128 << 64) % u128::from(q)) as u64;
-        Ok(Arc::new(Self {
+        Ok(Some(Arc::new(Self {
             q,
             d,
-            crt: SmallCrt::new(q, &primes),
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            ifma_q: ifma.iter().map(|t| q % t.plan.modulus()).collect(),
-            plans,
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            ifma,
+            domain,
+            capacity,
             one_shoup: shoup(1, q),
             wrap: (wrap, shoup(wrap, q)),
             twos: [(2, shoup(2, q)), (q - 2, shoup(q - 2, q))],
-        }))
+        })))
     }
 
     /// The modulus $`q`$.
@@ -135,15 +199,15 @@ impl Rq {
         self.d
     }
 
-    /// The number of transform primes.
-    #[cfg(test)]
-    pub(crate) fn primes(&self) -> usize {
-        self.plans.len()
-    }
-
-    /// The length of a polynomial in the transform domain, $`kd`$.
+    /// The words of a polynomial in the transform domain: $`kd`$ over $`k`$ primes, half as many
+    /// in 32-bit lanes.
     pub(crate) fn hat_len(&self) -> usize {
-        self.plans.len() * self.d
+        match &self.domain {
+            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+            Domain::Ifma { plans, .. } => plans.len() * self.d,
+            Domain::Lanes(lanes) => lanes.hat_len(),
+            Domain::Words { plans, .. } => plans.len() * self.d,
+        }
     }
 
     /// The centred representative in $`[-(q-1)/2,(q-1)/2]`$ of a canonical residue.
@@ -187,12 +251,6 @@ impl Rq {
     #[inline(always)]
     pub(crate) fn reduce_word(&self, x: u64) -> u64 {
         shoup_mul(x, 1, self.one_shoup, self.q)
-    }
-
-    /// The Shoup constant of one, $`\lfloor2^{64}/q\rfloor`$, for the column-sum kernels.
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    pub(crate) fn one_shoup(&self) -> u64 {
-        self.one_shoup
     }
 
     /// $`x\bmod q`$ for any $`x<2^{128}`$: $`x_12^{64}+x_0\equiv x_1(2^{64}\bmod q)+x_0`$, by
@@ -283,6 +341,7 @@ impl Rq {
 
     /// $`\sigma_{-1}(a)`$, $`X\mapsto X^{-1}`$: coefficients $`(a_0,-a_{d-1},\dots,-a_1)`$. Then
     /// $`\mathrm{ct}(\sigma_{-1}(a)b)=\sum_ia_ib_i`$ (BS23 §2).
+    #[cfg(test)]
     pub(crate) fn sigma_minus_one(&self, a: &[u64], out: &mut [u64]) {
         debug_assert!(a.len() == self.d && out.len() == self.d);
         out[0] = a[0];
@@ -291,58 +350,53 @@ impl Rq {
         }
     }
 
-    /// The transform of one polynomial into `out` ($`kd`$ values, prime after prime, in
-    /// Montgomery form).
+    /// The transform of the centred representative of one polynomial into `out`, of
+    /// [`Rq::hat_len`] words, prime after prime.
     pub(crate) fn ntt_into(&self, a: &[u64], out: &mut [u64]) {
         debug_assert!(a.len() == self.d && out.len() == self.hat_len());
-        for (i, (plan, block)) in self
-            .plans
-            .iter()
-            .zip(out.chunks_exact_mut(self.d))
-            .enumerate()
-        {
-            let p = plan.modulus();
+        match &self.domain {
             #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            if let Some(t) = self.ifma.get(i) {
-                // Centred values reach q/2, beyond p from q = 2p on.
-                if self.q / 2 >= p {
-                    crate::simd::ifma_centred(t, a, self.q / 2, self.ifma_q[i], block);
-                } else if !crate::simd::centred(a, self.q, p, block) {
-                    self.centre_into(a, p, block);
+            Domain::Ifma { plans, q_mod_p, .. } => {
+                for ((t, q_mod_p), block) in
+                    plans.iter().zip(q_mod_p).zip(out.chunks_exact_mut(self.d))
+                {
+                    let p = t.plan.modulus();
+                    // Centred values reach q/2, beyond p from q = 2p on.
+                    if self.q / 2 >= p {
+                        crate::simd::ifma_centred(t, a, self.q / 2, *q_mod_p, block);
+                    } else if !crate::simd::centred(a, self.q, p, block) {
+                        self.centre_into(a, p, block);
+                    }
+                    crate::simd::ifma_forward(t, block);
                 }
-                crate::simd::ifma_forward(t, block);
-                continue;
             }
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            if crate::simd::centred(a, self.q, p, block) {
-                plan.forward_mont(block);
-                continue;
+            Domain::Lanes(lanes) => lanes.forward(a, out),
+            Domain::Words { plans, .. } => {
+                for (plan, block) in plans.iter().zip(out.chunks_exact_mut(self.d)) {
+                    let p = plan.modulus();
+                    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+                    if crate::simd::centred(a, self.q, p, block) {
+                        plan.forward_mont(block);
+                        continue;
+                    }
+                    self.centre_into(a, p, block);
+                    plan.forward_mont(block);
+                }
             }
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-            let _ = i;
-            self.centre_into(a, p, block);
-            plan.forward_mont(block);
         }
     }
 
     /// The residues modulo $`p`$ of the centred representatives of `a`, into `block`: their
-    /// magnitudes are below $`p`$ for $`q<2p`$ and reduced otherwise.
+    /// magnitudes are below $`p`$, as $`q<2p`$.
     fn centre_into(&self, a: &[u64], p: u64, block: &mut [u64]) {
-        if self.q / 2 < p {
-            for (y, x) in block.iter_mut().zip(a) {
-                let c = self.center(*x);
-                *y = if c >= 0 {
-                    c as u64
-                } else {
-                    p - c.unsigned_abs()
-                };
-            }
-            return;
-        }
+        debug_assert!(self.q / 2 < p);
         for (y, x) in block.iter_mut().zip(a) {
             let c = self.center(*x);
-            let r = c.unsigned_abs() % p;
-            *y = if c >= 0 || r == 0 { r } else { p - r };
+            *y = if c >= 0 {
+                c as u64
+            } else {
+                p - c.unsigned_abs()
+            };
         }
     }
 
@@ -366,131 +420,22 @@ impl Rq {
         out
     }
 
-    /// The canonical coefficients of a transform-domain value, which `h` held (it is
-    /// overwritten). Exact while the value is the sum of at most $`2^{32}`$ products of
-    /// transformed canonical polynomials, or of their sums and differences within that count.
-    pub(crate) fn intt_into(&self, h: &mut [u64], out: &mut [u64]) {
-        debug_assert!(h.len() == self.hat_len() && out.len() == self.d);
-        for (i, (plan, block)) in self
-            .plans
-            .iter()
-            .zip(h.chunks_exact_mut(self.d))
-            .enumerate()
-        {
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            if let Some(t) = self.ifma.get(i) {
-                crate::simd::ifma_inverse(t, block);
-                continue;
-            }
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-            let _ = i;
-            plan.inverse_mont(block);
-        }
-        // At most four primes (three of `NTT_PRIMES`, four of `IFMA_PRIMES` near 2^62): the
-        // blocks themselves are the CRT's residues.
-        let mut residues: [&[u64]; 4] = [&[]; 4];
-        for (slot, block) in residues.iter_mut().zip(h.chunks_exact(self.d)) {
-            *slot = block;
-        }
-        self.crt
-            .reconstruct_into(&residues[..self.plans.len()], out);
-    }
-
-    /// [`Rq::intt_into`] into a new vector.
-    pub(crate) fn intt(&self, mut h: Vec<u64>) -> Vec<u64> {
-        let mut out = vec![0; self.d];
-        self.intt_into(&mut h, &mut out);
-        out
-    }
-
-    /// `acc += a ⊙ b` in the transform domain (one or more polynomials, equal lengths).
-    #[inline]
-    pub(crate) fn mac(&self, acc: &mut [u64], a: &[u64], b: &[u64]) {
-        debug_assert!(acc.len() == a.len() && a.len() == b.len());
-        debug_assert_eq!(acc.len() % self.hat_len(), 0);
-        for poly in 0..acc.len() / self.hat_len() {
-            for (i, plan) in self.plans.iter().enumerate() {
-                let p = plan.modulus();
-                let start = poly * self.hat_len() + i * self.d;
-                let range = start..start + self.d;
-                #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-                if let Some(t) = self.ifma.get(i) {
-                    crate::simd::ifma_mac(t, &mut acc[range.clone()], &a[range.clone()], &b[range]);
-                    continue;
-                }
-                #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-                if crate::simd::mont_mac(
-                    &mut acc[range.clone()],
-                    &a[range.clone()],
-                    &b[range.clone()],
-                    p,
-                    plan.neg_inv(),
-                ) {
-                    continue;
-                }
-                for ((x, y), z) in acc[range.clone()]
-                    .iter_mut()
-                    .zip(&a[range.clone()])
-                    .zip(&b[range])
-                {
-                    *x = add_mod(*x, plan.mont_mul(*y, *z), p);
-                }
-            }
-        }
-    }
-
-    /// `acc += a` in the transform domain.
-    pub(crate) fn hat_add_assign(&self, acc: &mut [u64], a: &[u64]) {
-        debug_assert!(acc.len() == a.len() && acc.len().is_multiple_of(self.hat_len()));
-        for (block, (x, y)) in acc
-            .chunks_exact_mut(self.d)
-            .zip(a.chunks_exact(self.d))
-            .enumerate()
-        {
-            let p = self.plans[block % self.plans.len()].modulus();
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            if crate::simd::add_mod(x, y, p) {
-                continue;
-            }
-            for (u, v) in x.iter_mut().zip(y) {
-                *u = add_mod(*u, *v, p);
-            }
-        }
-    }
-
-    /// `acc -= a` in the transform domain.
-    #[cfg(test)]
-    pub(crate) fn hat_sub_assign(&self, acc: &mut [u64], a: &[u64]) {
-        debug_assert!(acc.len() == a.len() && acc.len().is_multiple_of(self.hat_len()));
-        for (block, (x, y)) in acc
-            .chunks_exact_mut(self.d)
-            .zip(a.chunks_exact(self.d))
-            .enumerate()
-        {
-            let p = self.plans[block % self.plans.len()].modulus();
-            for (u, v) in x.iter_mut().zip(y) {
-                *u = sub_mod(*u, *v, p);
-            }
-        }
-    }
-
     /// $`ab`$ in $`\mathcal R_q`$.
     pub(crate) fn poly_mul(&self, a: &[u64], b: &[u64]) -> Vec<u64> {
-        let (x, y) = (self.ntt(a), self.ntt(b));
-        let mut acc = vec![0; self.hat_len()];
-        self.mac(&mut acc, &x, &y);
-        self.intt(acc)
+        self.inner_hat(&self.ntt(a), &self.ntt(b))
     }
 
     /// $`\sum_ja_jb_j`$ over transformed polynomial vectors of equal length.
     pub(crate) fn inner_hat(&self, a: &[u64], b: &[u64]) -> Vec<u64> {
         debug_assert_eq!(a.len(), b.len());
         let k = self.hat_len();
-        let mut acc = vec![0; k];
+        let mut sum = Secret::new(self.sums(1));
         for (x, y) in a.chunks_exact(k).zip(b.chunks_exact(k)) {
-            self.mac(&mut acc, x, y);
+            self.mac(&mut sum, 0, x, y);
         }
-        self.intt(acc)
+        let mut out = vec![0; self.d];
+        self.finish_into(&mut sum, 0, &mut out);
+        out
     }
 
     /// `out += c·a` for a sparse polynomial `c` with small coefficients.
@@ -562,36 +507,6 @@ impl Rq {
             .max()
             .unwrap_or(0)
     }
-}
-
-/// The IFMA plans for degree `d`, where the IFMA kernels run: the fewest primes of
-/// `IFMA_PRIMES` whose product $`P`$ exceeds $`2^{\mathrm{need}+1}`$, the exact rule of
-/// [`Rq::new`], or none if all four fall short.
-#[cfg(all(feature = "simd", target_arch = "x86_64"))]
-fn ifma_plans(d: usize, need: u32) -> Result<Vec<crate::simd::IfmaPlan>, Error> {
-    use crate::math::U256;
-    use crate::simd::{IFMA_PRIMES, IfmaPlan};
-    if !crate::simd::ifma() {
-        return Ok(Vec::new());
-    }
-    let mut product = U256::ONE;
-    for (k, (p, _)) in IFMA_PRIMES.iter().enumerate() {
-        product = product.wrapping_mul(&U256::from_u64(*p));
-        // P is odd, so P > 2^(need + 1) exactly when P >> (need + 1) is nonzero.
-        if product.shr_vartime(need + 1) != U256::ZERO {
-            return IFMA_PRIMES[..=k]
-                .iter()
-                .map(|(p, root)| {
-                    Ok(IfmaPlan::new(NttPlan::new(
-                        *p,
-                        d,
-                        pow_mod(*root, (1024 / d) as u64, *p),
-                    )?))
-                })
-                .collect();
-        }
-    }
-    Ok(Vec::new())
 }
 
 impl Sparse {

@@ -1,5 +1,5 @@
-//! [`LazySum`] against the product-by-product sums of [`RnsProduct::mac`], residue for
-//! residue, and [`NttPlan::reduce_wide`](crate::math::ntt::NttPlan::reduce_wide) against `%`.
+//! [`LazySum`] over primes in words against the product-by-product sums of [`RnsProduct::mac`],
+//! residue for residue, and [`NttPlan::reduce_wide`](crate::math::ntt::NttPlan::reduce_wide) against `%`.
 use super::*;
 use crate::math::Ring;
 
@@ -20,18 +20,20 @@ fn rings() -> Vec<Arc<Ring>> {
         .shl_vartime(240)
         .wrapping_add(&U256::from_u16(325));
     vec![
-        Ring::new(1099511627917, 64).unwrap(),
-        Ring::new((1 << 70) - 35, 64).unwrap(),
-        Ring::with_modulus(wide, 64).unwrap(),
+        Ring::on_words(U256::from_u64(1099511627917), 64),
+        Ring::on_words(U256::from_u128((1 << 70) - 35), 64),
+        Ring::on_words(wide, 64),
     ]
 }
 
 /// A transform with uniform residues below each prime.
 fn uniform(ring: &Arc<Ring>, rng: &mut Rng) -> PolyNtt {
-    let residues = ring
-        .plans
-        .iter()
-        .map(|plan| (0..ring.d).map(|_| rng.next() % plan.modulus()).collect())
+    let plans = ring.words().plans.iter();
+    let residues = plans
+        .flat_map(|plan| {
+            let residues = (0..ring.d).map(|_| rng.next() % plan.modulus());
+            residues.collect::<Vec<_>>()
+        })
         .collect();
     PolyNtt {
         ring: ring.clone(),
@@ -41,14 +43,21 @@ fn uniform(ring: &Arc<Ring>, rng: &mut Rng) -> PolyNtt {
 
 /// The transform whose every residue is p - 1, the largest product.
 fn largest(ring: &Arc<Ring>) -> PolyNtt {
-    let residues = ring
-        .plans
-        .iter()
-        .map(|plan| vec![plan.modulus() - 1; ring.d])
+    let plans = ring.words().plans.iter();
+    let residues = plans
+        .flat_map(|plan| vec![plan.modulus() - 1; ring.d])
         .collect();
     PolyNtt {
         ring: ring.clone(),
         residues: Residues(residues),
+    }
+}
+
+/// The residues of a sum.
+fn residues(sum: &LazySum) -> Residues {
+    match &sum.sums {
+        Sums::Words(sums) => sum.ring.words().residues(sums),
+        Sums::Lanes(_) => panic!("sums over primes in words"),
     }
 }
 
@@ -70,7 +79,7 @@ fn lazy_sums_equal_the_sums_of_montgomery_products() {
                     reference.mac(&a, &b).unwrap();
                 }
                 assert_eq!(lazy.count(), reference.count());
-                assert_eq!(lazy.residues().0, reference.residues.0, "count {count}");
+                assert_eq!(residues(&lazy).0, reference.residues.0, "count {count}");
                 assert_eq!(lazy.reduce().unwrap(), reference.reduce().unwrap());
             }
         }
@@ -80,9 +89,9 @@ fn lazy_sums_equal_the_sums_of_montgomery_products() {
         for _ in 0..NADDS {
             lazy.mac(&a, &a).unwrap();
         }
-        let before = lazy.residues().0.clone();
+        let before = residues(&lazy).0.clone();
         assert_eq!(lazy.mac(&a, &a), Err(Error::Overflow));
-        assert_eq!(lazy.residues().0, before);
+        assert_eq!(residues(&lazy).0, before);
     }
     let (r1, r2) = (&rings()[0], &rings()[1]);
     let mut lazy = LazySum::new(r1);
@@ -97,7 +106,7 @@ fn lazy_sums_equal_the_sums_of_montgomery_products() {
 fn wide_reductions_equal_remainders() {
     let mut rng = Rng(23);
     let ring = &rings()[2];
-    for plan in &ring.plans {
+    for plan in &ring.words().plans {
         let p = u128::from(plan.modulus());
         let mut values = vec![
             0,

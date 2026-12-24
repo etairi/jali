@@ -127,7 +127,7 @@ pub(crate) fn skips_zero<const SECRET: bool>(p: &Poly) -> bool {
 
 /// A sum of transformed products, reduced into a polynomial whenever [`NADDS`] products are
 /// pending, so that every reduction is exact (`Ring::with_modulus` sizes the RNS for that). The
-/// products are added as 128-bit integers ([`LazySum`]).
+/// products are added as integers ([`LazySum`]).
 pub(crate) struct Accumulator {
     ring: Arc<Ring>,
     sum: Option<LazySum>,
@@ -142,11 +142,10 @@ impl Accumulator {
     /// Add $`ab`$ to the pending sum; when it already holds [`NADDS`] products, they are
     /// reduced and added to `spill` first.
     pub(crate) fn mac(&mut self, a: &PolyNtt, b: &PolyNtt, spill: &mut Poly) -> Result<(), Error> {
-        let sum = self.sum.get_or_insert_with(|| LazySum::new(&self.ring));
-        if sum.count() == NADDS {
-            spill.add_assign(&sum.reduce()?)?;
-            *sum = LazySum::new(&self.ring);
+        if let Some(full) = self.sum.take_if(|sum| sum.count() == NADDS) {
+            spill.add_assign(&full.reduce()?)?;
         }
+        let sum = self.sum.get_or_insert_with(|| LazySum::new(&self.ring));
         sum.mac(a, b)
     }
     /// Reduce the pending products, if any, and add them to `out`.

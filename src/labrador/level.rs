@@ -11,7 +11,7 @@ use super::{
     params::{Layout, LevelParams, PARAMS_BYTES, Policy, Shape, pair_index, projection_max},
     plan::{self, Stats, signed_width},
     recursion::{Next, next_witness},
-    ring::{Rq, Sparse},
+    ring::{HatSums, Rq, Sparse},
     sample::{ChallengeSet, Matrix, PROJECTION_BLOCK, Projection, purpose},
     statement::{Aggregate, Derived, Relation},
 };
@@ -19,13 +19,15 @@ use crate::wipe::Secret;
 use crate::{
     Error,
     codec::{BitReader, BitWriter},
-    math::{
-        Ring, U256, int,
-        ternary::{DECODE, PATTERN},
-    },
+    math::{Ring, U256, int, ternary::DECODE},
     transcript::Transcript,
+    vectorize::{Vectorize, vectorize},
 };
 use std::sync::Arc;
+
+mod table;
+
+use table::ProjectionTable;
 
 /// The next statement and its witness.
 pub(crate) type NextLevel = (Next, Vec<Secret<Vec<u64>>>);
@@ -193,14 +195,14 @@ fn matvec(
     let mut entry = vec![0u64; d];
     let mut entry_hat = vec![0u64; k];
     let mut out = vec![0u64; rows * d];
+    let mut sum = Secret::new(ring.sums(1));
     for row in 0..rows {
-        let mut acc = vec![0u64; k];
         for col in 0..cols {
             matrix.next_poly(&mut entry)?;
             ring.ntt_into(&entry, &mut entry_hat);
-            ring.mac(&mut acc, &entry_hat, &v_hat[col * k..(col + 1) * k]);
+            ring.mac(&mut sum, 0, &entry_hat, &v_hat[col * k..(col + 1) * k]);
         }
-        ring.intt_into(&mut acc, &mut out[row * d..(row + 1) * d]);
+        ring.finish_into(&mut sum, 0, &mut out[row * d..(row + 1) * d]);
     }
     Ok(out)
 }
@@ -340,13 +342,33 @@ fn add_columns(lanes: &mut [[i8; 64]; 4], columns: &[[u8; 64]], values: &[i8]) {
     if crate::simd::project_bytes(lanes, columns, values) {
         return;
     }
-    for (column, s) in columns.iter().zip(values) {
-        for (e, lane) in lanes.iter_mut().enumerate() {
-            for (a, b) in lane.iter_mut().zip(column) {
-                let b = b >> (2 * e);
-                let plus = (b & 1).wrapping_neg() as i8;
-                let minus = ((b >> 1) & 1).wrapping_neg() as i8;
-                *a += (*s & plus) - (*s & minus);
+    vectorize(AddColumns {
+        lanes,
+        columns,
+        values,
+    });
+}
+
+/// The loops of [`add_columns`].
+struct AddColumns<'a> {
+    lanes: &'a mut [[i8; 64]; 4],
+    columns: &'a [[u8; 64]],
+    values: &'a [i8],
+}
+
+impl Vectorize for AddColumns<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run(self) {
+        for (column, s) in self.columns.iter().zip(self.values) {
+            for (e, lane) in self.lanes.iter_mut().enumerate() {
+                for (a, b) in lane.iter_mut().zip(column) {
+                    let b = b >> (2 * e);
+                    let plus = (b & 1).wrapping_neg() as i8;
+                    let minus = ((b >> 1) & 1).wrapping_neg() as i8;
+                    *a += (*s & plus) - (*s & minus);
+                }
             }
         }
     }
@@ -559,16 +581,19 @@ fn projection_blocks<T: Send>(
     work: impl Fn(BlockPolys) -> Result<T, Error> + Sync,
     mut absorb: impl FnMut(T) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let table = projection_table(ring, omega);
+    let table = ProjectionTable::new(ring, omega);
     let per_block = BLOCK_BUFFERS * PROJECTION_BLOCK / ring.degree();
     let total = shape.r * shape.n;
     let blocks = total.div_ceil(per_block);
     for wave in (0..blocks).step_by(WAVE) {
         let results = crate::par::try_map(WAVE.min(blocks - wave), |w| {
             let block = wave + w;
-            let mut projection = Projection::at(seed, level, block * BLOCK_BUFFERS)?;
-            let indices = block_range(block, per_block, total);
-            work(block_polys(ring, &table, &mut projection, indices)?)
+            work(vectorize(BlockSums {
+                ring,
+                table: &table,
+                projection: Projection::at(seed, level, block * BLOCK_BUFFERS)?,
+                indices: block_range(block, per_block, total),
+            })?)
         })?;
         for result in results {
             absorb(result)?;
@@ -577,442 +602,48 @@ fn projection_blocks<T: Send>(
     Ok(())
 }
 
-/// For each group of 4 rows, the sums of the 4 weighted entries for every k, side by side, so
-/// that one lookup reads the λ sums of a byte of a column. Each sum is stored as its centred
-/// residue modulo $`q`$ (at most $`q/2`$ in magnitude, while the sum of 4 canonical residues
-/// reaches $`4q`$, beyond `i64` for $`q>2^{61}`$). The polynomials of [`block_polys`] only take
-/// residues of sums of entries, so they do not change.
-///
-/// The table holds one sum per sign pattern ([`PATTERN`], 81 per group), in 32 bits below
-/// $`2^{32}`$ (about 100 KB at λ = 5, within the 128 KB first-level data cache of an Apple M4
-/// core). With the `simd` feature on x86-64, where the AVX-512 kernels run, a kernel reads the
-/// table of patterns below $`2^{32}`$ padded to eight sums per pattern, from $`2^{32}`$ to
-/// $`2^{58}`$ the table holds one sum per byte instead, the layout that another kernel reads,
-/// and from $`2^{58}`$ a kernel reads it padded to four sums per pattern for λ at most 4.
-struct ProjectionTable {
-    lambda: usize,
-    entries: TableEntries,
-}
-
-enum TableEntries {
-    /// One sum per pattern, below $`2^{32}`$ in magnitude.
-    Narrow(Vec<i32>),
-    /// One sum per pattern.
-    Wide(Vec<i64>),
-    /// One sum per byte, for the AVX-512 kernel ($`2^{32}\le q<2^{58}`$).
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    Bytes(Vec<i64>),
-    /// The sums of [`TableEntries::Narrow`] padded to eight per pattern (the first λ used, the
-    /// others zero) from the index `start`, past which the table starts on 32 bytes so that no
-    /// entry crosses a cache line, for the AVX-512VL kernel.
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    NarrowPadded { table: Vec<i32>, start: usize },
-    /// The sums of [`TableEntries::Wide`] from $`2^{58}`$ padded to four per pattern for λ at
-    /// most 4, from `start` as above, for the wide AVX-512VL kernel.
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    WidePadded { table: Vec<i64>, start: usize },
-}
-
-fn projection_table(ring: &Rq, omega: &[Vec<u64>]) -> ProjectionTable {
-    let lambda = omega.len();
-    debug_assert!(lambda <= MAX_LAMBDA);
-    // The centred residue of the sum of the weighted entries of a group with signs `signs`:
-    // entries in {-1, 0, 1}, so modular additions and subtractions of the canonical `w`.
-    let sum = |k: usize, group: usize, signs: &[i8; 4]| -> i64 {
-        let mut s = 0u64;
-        for (e, v) in signs.iter().enumerate() {
-            match v {
-                1 => s = ring.add(s, omega[k][4 * group + e]),
-                -1 => s = ring.sub(s, omega[k][4 * group + e]),
-                _ => {}
-            }
-        }
-        ring.center(s)
-    };
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    if (1 << 32..1 << 58).contains(&ring.modulus()) && crate::simd::avx512() {
-        let mut table = vec![0i64; 64 * 256 * lambda];
-        for group in 0..64 {
-            for (byte, signs) in DECODE.iter().enumerate() {
-                for k in 0..lambda {
-                    table[(group * 256 + byte) * lambda + k] = sum(k, group, signs);
-                }
-            }
-        }
-        return ProjectionTable {
-            lambda,
-            entries: TableEntries::Bytes(table),
-        };
-    }
-    // Every pattern has bytes, any of which stands for it.
-    let mut patterns = [[0i8; 4]; 81];
-    for (byte, signs) in DECODE.iter().enumerate() {
-        patterns[usize::from(PATTERN[byte])] = *signs;
-    }
-    // The padded layouts where their AVX-512 kernels run: eight i32 per pattern below 2^32,
-    // four i64 from 2^58 for λ at most 4, from the first index past which the table starts on
-    // 32 bytes.
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    {
-        let q = ring.modulus();
-        let aligned = |address: usize, size: usize| (32 - address % 32) % 32 / size;
-        if crate::simd::avx512vl() && q < 1 << 32 {
-            let mut table = vec![0i32; 64 * 81 * 8 + 8];
-            let start = aligned(table.as_ptr() as usize, 4);
-            for group in 0..64 {
-                for (pattern, signs) in patterns.iter().enumerate() {
-                    for k in 0..lambda {
-                        table[start + (group * 81 + pattern) * 8 + k] =
-                            i32::try_from(sum(k, group, signs)).expect("a centred residue");
-                    }
-                }
-            }
-            return ProjectionTable {
-                lambda,
-                entries: TableEntries::NarrowPadded { table, start },
-            };
-        }
-        if crate::simd::avx512vl() && q >= 1 << 58 && lambda <= 4 {
-            let mut table = vec![0i64; 64 * 81 * 4 + 4];
-            let start = aligned(table.as_ptr() as usize, 8);
-            for group in 0..64 {
-                for (pattern, signs) in patterns.iter().enumerate() {
-                    for k in 0..lambda {
-                        table[start + (group * 81 + pattern) * 4 + k] = sum(k, group, signs);
-                    }
-                }
-            }
-            return ProjectionTable {
-                lambda,
-                entries: TableEntries::WidePadded { table, start },
-            };
-        }
-    }
-    let mut table = vec![0i64; 64 * 81 * lambda];
-    for group in 0..64 {
-        for (pattern, signs) in patterns.iter().enumerate() {
-            for k in 0..lambda {
-                table[(group * 81 + pattern) * lambda + k] = sum(k, group, signs);
-            }
-        }
-    }
-    let entries = if ring.modulus() < 1 << 32 {
-        TableEntries::Narrow(
-            table
-                .iter()
-                .map(|x| i32::try_from(*x).expect("a centred residue below 2^31"))
-                .collect(),
-        )
-    } else {
-        TableEntries::Wide(table)
-    };
-    ProjectionTable { lambda, entries }
-}
-
-/// The largest λ: $`\lceil128/\lfloor\log_2q\rfloor\rceil`$ for the moduli above $`2^{16}`$
-/// (`ring::MIN_MODULUS`), the length of the sums of [`ProjectionTable::sums`].
-const MAX_LAMBDA: usize = 8;
-
-/// Columns whose sums [`block_polys`] takes side by side, as many as keep their sums in
-/// registers: four with the 31 general registers of aarch64, two elsewhere.
-#[cfg(target_arch = "aarch64")]
+/// The columns whose sums [`BlockSums`] takes side by side: their sums stay in registers.
 const COLUMNS: usize = 4;
-#[cfg(not(target_arch = "aarch64"))]
-const COLUMNS: usize = 2;
 
 /// The polynomials of [`projection_blocks`] for the polynomial indices `indices` $`=in+x`$,
 /// whose columns `projection` reads in order.
-fn block_polys(
-    ring: &Rq,
-    table: &ProjectionTable,
-    projection: &mut Projection,
+struct BlockSums<'a> {
+    ring: &'a Rq,
+    table: &'a ProjectionTable,
+    projection: Projection,
     indices: core::ops::Range<usize>,
-) -> Result<BlockPolys, Error> {
-    let (d, lambda) = (ring.degree(), table.lambda);
-    let stride = lambda * d;
-    let mut data = vec![0u64; indices.len() * stride];
-    let mut tmp = vec![0u64; d];
-    for polys in data.chunks_exact_mut(stride) {
-        // Eight columns at a time in AVX-512 registers where they run (the table of patterns
-        // below 2^32, the byte table up to 2^58, with the narrow sums of `ProjectionTable::sums`
-        // and its reduction), then `COLUMNS` at a time, then one by one. Whether a kernel runs is
-        // known before a column is read, and a kernel that declines leaves its columns to
-        // `ProjectionTable::sums`, so every column is summed once in stream order.
-        #[allow(unused_mut)]
-        let mut first = 0;
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        {
-            let kernel = match &table.entries {
-                TableEntries::Narrow(_) => crate::simd::avx512vl(),
-                TableEntries::Bytes(_)
-                | TableEntries::NarrowPadded { .. }
-                | TableEntries::WidePadded { .. } => true,
-                TableEntries::Wide(_) => false,
-            };
-            let mut columns = [[0u8; 64]; 8];
-            let mut raw = [[0i64; 8]; 8];
-            // The narrow kernels run below 2^58, where 32q does not overflow, the wide one from
-            // there, whose sums take i128 (`ProjectionTable::sums`).
-            let narrow = ring.modulus() < 1 << 58;
-            let offset = if kernel && narrow {
-                32 * ring.modulus()
-            } else {
-                0
-            };
-            while kernel && first + 8 <= d {
-                for c in columns.iter_mut() {
-                    projection.column_bytes(c)?;
-                }
-                let done = match &table.entries {
-                    TableEntries::NarrowPadded { table: t, start } => {
-                        crate::simd::padded_sums8(&t[*start..], &PATTERN, &columns, &mut raw)
-                    }
-                    TableEntries::Narrow(t) => {
-                        crate::simd::pattern_sums8(t, lambda, &PATTERN, &columns, &mut raw)
-                    }
-                    TableEntries::Bytes(t) => {
-                        crate::simd::table_sums8(t, lambda, &columns, &mut raw)
-                    }
-                    TableEntries::Wide(_) => false,
-                    TableEntries::WidePadded { table: t, start } => {
-                        let (mut low, mut high) = ([[0u64; 4]; 8], [[0i64; 4]; 8]);
-                        let done = crate::simd::wide_sums8(
-                            &t[*start..],
-                            &PATTERN,
-                            &columns,
-                            &mut low,
-                            &mut high,
-                        );
-                        if done {
-                            // The canonical residues of hi 2^32 + lo, in lanes where they run.
-                            let mut reduced = [[0u64; 4]; 8];
-                            let q = ring.modulus();
-                            let shift_shoup = ((1u128 << 96) / u128::from(q)) as u64;
-                            if !crate::simd::reduce_wide8(&low, &high, q, shift_shoup, &mut reduced)
-                            {
-                                let offset = 32 * i128::from(q);
-                                for ((o, l), h) in reduced.iter_mut().zip(&low).zip(&high) {
-                                    for ((x, l), h) in o.iter_mut().zip(l).zip(h) {
-                                        let a = (i128::from(*h) << 32) + i128::from(*l);
-                                        *x = ring.reduce_wide((a + offset) as u128);
-                                    }
-                                }
-                            }
-                            for (j, r) in reduced.iter().enumerate() {
-                                for (k, s) in r[..lambda].iter().enumerate() {
-                                    polys[k * d + first + j] = *s;
-                                }
-                            }
-                            first += 8;
-                            continue;
-                        }
-                        false
-                    }
-                };
-                if done {
-                    // The lanes past λ hold zero sums, whose residues are not written.
-                    let mut reduced = [[0u64; 8]; 8];
-                    let q = ring.modulus();
-                    if !crate::simd::reduce_sums8(&raw, offset, q, ring.one_shoup(), &mut reduced) {
-                        for (o, r) in reduced.iter_mut().zip(&raw) {
-                            for (x, s) in o.iter_mut().zip(r) {
-                                *x = ring.reduce_word((*s as u64).wrapping_add(offset));
-                            }
-                        }
-                    }
-                    for (j, r) in reduced.iter().enumerate() {
-                        for (k, s) in r[..lambda].iter().enumerate() {
-                            polys[k * d + first + j] = *s;
-                        }
-                    }
-                } else {
-                    let mut sums = [[0u64; MAX_LAMBDA]; 8];
-                    table.sums(ring, &columns, &mut sums);
-                    for (j, s) in sums.iter().enumerate() {
-                        for (k, s) in s[..lambda].iter().enumerate() {
-                            polys[k * d + first + j] = *s;
-                        }
-                    }
-                }
-                first += 8;
-            }
-        }
-        let mut columns = [[0u8; 64]; COLUMNS];
-        let mut sums = [[0u64; 8]; COLUMNS];
-        while first + COLUMNS <= d {
-            for c in columns.iter_mut() {
-                projection.column_bytes(c)?;
-            }
-            table.sums(ring, &columns, &mut sums);
-            for (j, s) in sums.iter().enumerate() {
-                for (k, s) in s[..lambda].iter().enumerate() {
-                    polys[k * d + first + j] = *s;
-                }
-            }
-            first += COLUMNS;
-        }
-        let (mut column, mut sum) = ([[0u8; 64]; 1], [[0u64; 8]; 1]);
-        for c in first..d {
-            projection.column_bytes(&mut column[0])?;
-            table.sums(ring, &column, &mut sum);
-            for (k, s) in sum[0][..lambda].iter().enumerate() {
-                polys[k * d + c] = *s;
-            }
-        }
-        for poly in polys.chunks_exact_mut(d) {
-            ring.sigma_minus_one(poly, &mut tmp);
-            poly.copy_from_slice(&tmp);
-        }
-    }
-    Ok(BlockPolys {
-        first: indices.start,
-        stride,
-        data,
-    })
 }
 
-impl ProjectionTable {
-    /// `sums[c][k]` $`=\sum_g`$ (the sum of group $`g`$ at byte `columns[c][g]`, entry $`k`$)
-    /// $`\bmod q`$ for $`k<\lambda`$, canonical, for each column of `columns`.
-    ///
-    /// The 64 entries of a sum are centred residues, at most $`(q-1)/2`$ in magnitude, so the
-    /// sum lies within $`\pm32(q-1)`$ and adding $`32q`$ gives a positive value below $`64q`$:
-    /// one word while $`q<2^{58}`$, where the sums are taken in `i64`, two from there, in
-    /// `i128`. One Shoup reduction of that value replaces the division. Specialized for each λ
-    /// of the supported moduli (3 to 8), so that the sums of all the columns stay in
-    /// registers, with a loop per lane for any other λ and for the byte and padded tables.
-    fn sums<const B: usize>(
-        &self,
-        ring: &Rq,
-        columns: &[[u8; 64]; B],
-        sums: &mut [[u64; MAX_LAMBDA]; B],
-    ) {
-        let narrow = ring.modulus() < 1 << 58;
-        match (&self.entries, self.lambda) {
-            (TableEntries::Narrow(t), 3) => narrow_sums::<i32, 3, B>(ring, t, columns, sums),
-            (TableEntries::Narrow(t), 4) => narrow_sums::<i32, 4, B>(ring, t, columns, sums),
-            (TableEntries::Narrow(t), 5) => narrow_sums::<i32, 5, B>(ring, t, columns, sums),
-            (TableEntries::Narrow(t), 6) => narrow_sums::<i32, 6, B>(ring, t, columns, sums),
-            (TableEntries::Narrow(t), 7) => narrow_sums::<i32, 7, B>(ring, t, columns, sums),
-            (TableEntries::Narrow(t), 8) => narrow_sums::<i32, 8, B>(ring, t, columns, sums),
-            (TableEntries::Wide(t), 3) if narrow => {
-                narrow_sums::<i64, 3, B>(ring, t, columns, sums)
-            }
-            (TableEntries::Wide(t), 4) if narrow => {
-                narrow_sums::<i64, 4, B>(ring, t, columns, sums)
-            }
-            (TableEntries::Wide(t), 5) if narrow => {
-                narrow_sums::<i64, 5, B>(ring, t, columns, sums)
-            }
-            (TableEntries::Wide(t), 6) if narrow => {
-                narrow_sums::<i64, 6, B>(ring, t, columns, sums)
-            }
-            (TableEntries::Wide(t), 7) if narrow => {
-                narrow_sums::<i64, 7, B>(ring, t, columns, sums)
-            }
-            (TableEntries::Wide(t), 8) if narrow => {
-                narrow_sums::<i64, 8, B>(ring, t, columns, sums)
-            }
-            (TableEntries::Wide(t), 3) => wide_sums::<3, B>(ring, t, columns, sums),
-            (TableEntries::Wide(t), 4) => wide_sums::<4, B>(ring, t, columns, sums),
-            (TableEntries::Wide(t), 5) => wide_sums::<5, B>(ring, t, columns, sums),
-            (TableEntries::Wide(t), 6) => wide_sums::<6, B>(ring, t, columns, sums),
-            (TableEntries::Wide(t), 7) => wide_sums::<7, B>(ring, t, columns, sums),
-            (TableEntries::Wide(t), 8) => wide_sums::<8, B>(ring, t, columns, sums),
-            _ => {
-                let offset = 32 * i128::from(ring.modulus());
-                for (s, column) in sums.iter_mut().zip(columns) {
-                    for (k, s) in s[..self.lambda].iter_mut().enumerate() {
-                        let a: i128 = column
-                            .iter()
-                            .enumerate()
-                            .map(|(g, b)| i128::from(self.entry(g, *b, k)))
-                            .sum();
-                        *s = ring.reduce_wide((a + offset) as u128);
+impl Vectorize for BlockSums<'_> {
+    type Output = Result<BlockPolys, Error>;
+
+    #[inline(always)]
+    fn run(mut self) -> Self::Output {
+        let (d, lambda) = (self.ring.degree(), self.table.lambda());
+        let stride = lambda * d;
+        let mut data = vec![0u64; self.indices.len() * stride];
+        for polys in data.chunks_exact_mut(stride) {
+            for first in (0..d).step_by(COLUMNS) {
+                let columns: &[_; COLUMNS] = self.projection.columns()?;
+                for (j, sums) in self.table.sums(self.ring, columns).iter().enumerate() {
+                    // Coefficient c of a polynomial under X -> X^-1: coefficient d - c with
+                    // its sign changed, but for the constant one.
+                    let c = first + j;
+                    for (poly, sum) in polys.chunks_exact_mut(d).zip(sums) {
+                        if c == 0 {
+                            poly[0] = *sum;
+                        } else {
+                            poly[d - c] = self.ring.neg(*sum);
+                        }
                     }
                 }
             }
         }
-    }
-
-    /// The sum of group `g` at byte `byte`, entry `k`.
-    fn entry(&self, g: usize, byte: u8, k: usize) -> i64 {
-        let pattern = || (g * 81 + usize::from(PATTERN[usize::from(byte)])) * self.lambda + k;
-        match &self.entries {
-            TableEntries::Narrow(t) => i64::from(t[pattern()]),
-            TableEntries::Wide(t) => t[pattern()],
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            TableEntries::Bytes(t) => t[(g * 256 + usize::from(byte)) * self.lambda + k],
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            TableEntries::NarrowPadded { table, start } => {
-                let at = (g * 81 + usize::from(PATTERN[usize::from(byte)])) * 8 + k;
-                i64::from(table[start + at])
-            }
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            TableEntries::WidePadded { table, start } => {
-                table[start + (g * 81 + usize::from(PATTERN[usize::from(byte)])) * 4 + k]
-            }
-        }
-    }
-}
-
-/// [`ProjectionTable::sums`] for λ = `L` over pattern sums of type `T`, in `i64`
-/// ($`q<2^{58}`$).
-fn narrow_sums<T: Copy + Into<i64>, const L: usize, const B: usize>(
-    ring: &Rq,
-    table: &[T],
-    columns: &[[u8; 64]; B],
-    sums: &mut [[u64; 8]; B],
-) {
-    let table = table.as_chunks::<L>().0;
-    let mut acc = [[0i64; L]; B];
-    for g in 0..64 {
-        let group = &table[g * 81..(g + 1) * 81];
-        for (a, column) in acc.iter_mut().zip(columns) {
-            let entry = &group[usize::from(PATTERN[usize::from(column[g])])];
-            for (a, t) in a.iter_mut().zip(entry) {
-                *a += (*t).into();
-            }
-        }
-    }
-    // The sum plus 32q is below 64q < 2^64, so the wrapping addition is exact.
-    let offset = 32 * ring.modulus();
-    for (s, a) in sums.iter_mut().zip(acc) {
-        for (s, a) in s.iter_mut().zip(a) {
-            *s = ring.reduce_word((a as u64).wrapping_add(offset));
-        }
-    }
-}
-
-/// [`ProjectionTable::sums`] for λ = `L`, in `i128` ($`q\ge2^{58}`$).
-fn wide_sums<const L: usize, const B: usize>(
-    ring: &Rq,
-    table: &[i64],
-    columns: &[[u8; 64]; B],
-    sums: &mut [[u64; 8]; B],
-) {
-    // Each entry t is hi 2^32 + lo for its low 32 bits lo (unsigned) and hi = t >> 32, below
-    // 2^31 in magnitude: the 64 entries of a column sum to less than 2^38 in lo and to less
-    // than 2^37 in magnitude in hi, so both sums take 64-bit lanes, and they are joined once.
-    let table = table.as_chunks::<L>().0;
-    let mut low = [[0u64; L]; B];
-    let mut high = [[0i64; L]; B];
-    for g in 0..64 {
-        let group = &table[g * 81..(g + 1) * 81];
-        for ((lo, hi), column) in low.iter_mut().zip(high.iter_mut()).zip(columns) {
-            let entry = &group[usize::from(PATTERN[usize::from(column[g])])];
-            for ((l, h), t) in lo.iter_mut().zip(hi.iter_mut()).zip(entry) {
-                *l += u64::from(*t as u32);
-                *h += *t >> 32;
-            }
-        }
-    }
-    let offset = 32 * i128::from(ring.modulus());
-    for ((s, lo), hi) in sums.iter_mut().zip(low).zip(high) {
-        for ((s, l), h) in s.iter_mut().zip(lo).zip(hi) {
-            let a = (i128::from(h) << 32) + i128::from(l);
-            *s = ring.reduce_wide((a + offset) as u128);
-        }
+        Ok(BlockPolys {
+            first: self.indices.start,
+            stride,
+            data,
+        })
     }
 }
 
@@ -1054,13 +685,12 @@ fn complete(
     let beta_hat: Vec<_> = beta.iter().map(|b| ring.ntt(b)).collect();
     let n = shape.n;
     // The polynomial of sum_k beta_k phi''^(k) at one index, from its polynomials side by side.
-    let term = |polys: &[u64], acc: &mut [u64], hat: &mut [u64], out: &mut [u64]| {
-        acc.fill(0);
+    let term = |polys: &[u64], sum: &mut HatSums, hat: &mut [u64], out: &mut [u64]| {
         for (p, b) in polys.chunks_exact(d).zip(&beta_hat) {
             ring.ntt_into(p, hat);
-            ring.mac(acc, b, hat);
+            ring.mac(sum, 0, b, hat);
         }
-        ring.intt_into(acc, out);
+        ring.finish_into(sum, 0, out);
     };
     // The terms of a block, from its first index on.
     let mut add = |(first, terms): (usize, Vec<u64>)| -> Result<(), Error> {
@@ -1080,12 +710,12 @@ fn complete(
             for wave in (0..blocks).step_by(WAVE) {
                 let results = crate::par::try_map(WAVE.min(blocks - wave), |w| {
                     let indices = block_range(wave + w, per_block, total);
-                    let (mut acc, mut hat) = (vec![0u64; k], vec![0u64; k]);
+                    let (mut sum, mut hat) = (ring.sums(1), vec![0u64; k]);
                     let mut polys = vec![0u64; stride];
                     let mut terms = vec![0u64; indices.len() * d];
                     for (index, out) in indices.clone().zip(terms.chunks_exact_mut(d)) {
                         kept.read(index, &mut polys);
-                        term(&polys, &mut acc, &mut hat, out);
+                        term(&polys, &mut sum, &mut hat, out);
                     }
                     Ok((indices.start, terms))
                 })?;
@@ -1101,10 +731,10 @@ fn complete(
             projection.omega,
             shape,
             |block| {
-                let (mut acc, mut hat) = (vec![0u64; k], vec![0u64; k]);
+                let (mut sum, mut hat) = (ring.sums(1), vec![0u64; k]);
                 let mut terms = vec![0u64; block.len() * d];
                 for ((_, polys), out) in block.iter().zip(terms.chunks_exact_mut(d)) {
-                    term(polys, &mut acc, &mut hat, out);
+                    term(polys, &mut sum, &mut hat, out);
                 }
                 Ok((block.first, terms))
             },
@@ -1127,10 +757,9 @@ fn challenge_hats(ring: &Rq, challenges: &[Sparse]) -> Vec<Vec<u64>> {
 
 /// $`\sum_ic_iv_i`$ for the challenges whose transforms are `c_hats` and $`r`$ vectors of `n`
 /// polynomials whose transforms are `v_hats`: the products accumulated in the transform domain
-/// and one inverse transform per polynomial. Each coefficient of the sum, from centred
-/// operands, is an integer below $`r\|c\|_1(q-1)/2`$ in magnitude, which the CRT reconstructs
-/// exactly (`Rq::intt_into`), so the residues are those of the sparse products
-/// ([`Rq::mul_sparse_add`]). The sums are wiped on drop, as $`z`$ is secret.
+/// and one inverse transform per polynomial. The sums are exact ([`HatSums`]), so the residues
+/// are those of the sparse products ([`Rq::mul_sparse_add`]). They are wiped on drop, as
+/// $`z`$ is secret.
 fn combine_hats(
     ring: &Rq,
     c_hats: &[Vec<u64>],
@@ -1139,13 +768,12 @@ fn combine_hats(
 ) -> Secret<Vec<u64>> {
     let (d, k) = (ring.degree(), ring.hat_len());
     let mut out = Secret::new(vec![0u64; n * d]);
-    let mut acc = Secret::new(vec![0u64; k]);
+    let mut sum = Secret::new(ring.sums(1));
     for (x, poly) in out.chunks_exact_mut(d).enumerate() {
-        acc.fill(0);
         for (c_hat, v) in c_hats.iter().zip(v_hats) {
-            ring.mac(&mut acc, c_hat, &v.as_ref()[x * k..(x + 1) * k]);
+            ring.mac(&mut sum, 0, c_hat, &v.as_ref()[x * k..(x + 1) * k]);
         }
-        ring.intt_into(&mut acc, poly);
+        ring.finish_into(&mut sum, 0, poly);
     }
     out
 }
@@ -1155,14 +783,13 @@ fn combine_hats(
 fn combine(ring: &Rq, c_hats: &[Vec<u64>], v: &[Vec<u64>], n: usize) -> Vec<u64> {
     let (d, k) = (ring.degree(), ring.hat_len());
     let mut out = vec![0u64; n * d];
-    let (mut acc, mut hat) = (vec![0u64; k], vec![0u64; k]);
+    let (mut sum, mut hat) = (ring.sums(1), vec![0u64; k]);
     for (x, poly) in out.chunks_exact_mut(d).enumerate() {
-        acc.fill(0);
         for (c_hat, v) in c_hats.iter().zip(v) {
             ring.ntt_into(&v[x * d..(x + 1) * d], &mut hat);
-            ring.mac(&mut acc, c_hat, &hat);
+            ring.mac(&mut sum, 0, c_hat, &hat);
         }
-        ring.intt_into(&mut acc, poly);
+        ring.finish_into(&mut sum, 0, poly);
     }
     out
 }
@@ -1281,17 +908,17 @@ fn attempt_level<R: Relation>(
         let mut a = Matrix::new(ring, &ctx.pp_seed, purpose::MATRIX_A, level);
         let mut entry = vec![0u64; d];
         let mut entry_hat = vec![0u64; k];
+        let mut sums = Secret::new(ring.sums(r));
         for row in 0..kappa {
-            let mut accs = Secret::new(vec![vec![0u64; k]; r]);
             for x in 0..n {
                 a.next_poly(&mut entry)?;
                 ring.ntt_into(&entry, &mut entry_hat);
-                for (acc, hat) in accs.iter_mut().zip(hats) {
-                    ring.mac(acc, &entry_hat, &hat[x * k..(x + 1) * k]);
+                for (i, hat) in hats.iter().enumerate() {
+                    ring.mac(&mut sums, i, &entry_hat, &hat[x * k..(x + 1) * k]);
                 }
             }
-            for (i, acc) in accs.iter_mut().enumerate() {
-                ring.intt_into(acc, &mut t_vecs[i][row * d..(row + 1) * d]);
+            for (i, t) in t_vecs.iter_mut().enumerate() {
+                ring.finish_into(&mut sums, i, &mut t[row * d..(row + 1) * d]);
             }
         }
     }
@@ -1345,7 +972,7 @@ fn attempt_level<R: Relation>(
     }
     let values = Secret::new(rel.constant_term_values(hats, pairs));
     let lambda = ctx.lambda;
-    let mut accs = vec![vec![0u64; k]; lambda];
+    let mut sums = Secret::new(ring.sums(lambda));
     let mut kept = Kept::new(ring, lambda, &shape);
     let n = shape.n;
     let per_block = BLOCK_BUFFERS * PROJECTION_BLOCK / d;
@@ -1358,13 +985,13 @@ fn attempt_level<R: Relation>(
         &omega,
         &shape,
         |block| {
-            let mut part = vec![0u64; lambda * k];
+            let mut part = Secret::new(ring.sums(lambda));
             let mut hat = vec![0u64; k];
             for (index, polys) in block.iter() {
                 let (i, x) = (index / n, index % n);
-                for (acc, poly) in part.chunks_exact_mut(k).zip(polys.chunks_exact(d)) {
+                for (j, poly) in polys.chunks_exact(d).enumerate() {
                     ring.ntt_into(poly, &mut hat);
-                    ring.mac(acc, &hat, &hats[i][x * k..(x + 1) * k]);
+                    ring.mac(&mut part, j, &hat, &hats[i][x * k..(x + 1) * k]);
                 }
             }
             if let Some(slots) = &slots {
@@ -1373,16 +1000,15 @@ fn attempt_level<R: Relation>(
             Ok(part)
         },
         |part| {
-            for (acc, p) in accs.iter_mut().zip(part.chunks_exact(k)) {
-                ring.hat_add_assign(acc, p);
-            }
+            ring.merge(&mut sums, &part);
             Ok(())
         },
     )?;
     drop(slots);
     let mut bpp = Vec::with_capacity(ctx.lambda);
-    for (acc, psi_k) in accs.into_iter().zip(&psi) {
-        let mut b = ring.intt(acc);
+    for (j, psi_k) in psi.iter().enumerate() {
+        let mut b = vec![0u64; d];
+        ring.finish_into(&mut sums, j, &mut b);
         for (value, weight) in values.iter().zip(psi_k) {
             ring.add_scaled_assign(&mut b, value, *weight);
         }

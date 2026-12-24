@@ -223,10 +223,10 @@ fn small_rings() -> Vec<Arc<Ring>> {
         .chain([1099511627917, 1 << 40, (1 << 45) + 7])
     {
         for d in [64, 1024] {
-            out.push(Ring::with_modulus(U256::from_u64(q), d).unwrap());
+            out.push(Ring::on_words(U256::from_u64(q), d));
         }
     }
-    let primes: Vec<usize> = out.iter().map(|r| r.plans.len()).collect();
+    let primes: Vec<usize> = out.iter().map(|r| r.words().plans.len()).collect();
     for k in 1..=3 {
         assert!(primes.contains(&k), "no ring with {k} primes");
     }
@@ -239,15 +239,16 @@ fn every_crt_equals_the_multi_limb_path_on_rings_with_one_to_nine_primes() {
     let mut rings = small_rings();
     for q in wide_moduli() {
         for d in [64, 1024] {
-            rings.push(Ring::with_modulus(q, d).unwrap());
+            rings.push(Ring::on_words(q, d));
         }
     }
-    let primes: Vec<usize> = rings.iter().map(|r| r.plans.len()).collect();
+    let primes: Vec<usize> = rings.iter().map(|r| r.words().plans.len()).collect();
     for k in 1..=9 {
         assert!(primes.contains(&k), "no ring with {k} primes");
     }
     for ring in rings {
-        let primes: Vec<u64> = ring.plans.iter().map(|plan| plan.modulus()).collect();
+        let words = ring.words();
+        let primes: Vec<u64> = words.plans.iter().map(|plan| plan.modulus()).collect();
         let product = primes
             .iter()
             .map(|p| BigUint::from(*p))
@@ -262,19 +263,19 @@ fn every_crt_equals_the_multi_limb_path_on_rings_with_one_to_nine_primes() {
                 residues[i][j] = (x % p).to_u64_digits().first().copied().unwrap_or(0);
             }
         }
-        let want = match &ring.multi_limb {
+        let want = match &words.multi_limb {
             Crt::Four(basis) => reconstruct_with(&ring, basis, &residues),
             Crt::Six(basis) => reconstruct_with(&ring, basis, &residues),
             Crt::Nine(basis) => reconstruct_with(&ring, basis, &residues),
         };
-        let batch = match &ring.crt {
+        let batch = match &words.crt {
             RingCrt::Small(small) => small.reconstruct_all(&residues),
             RingCrt::Wide(wide) => {
                 wide.reconstruct_all(&residues, &ring.nonzero, ring.small.as_ref())
             }
         };
         for (j, want) in want.iter().enumerate() {
-            let got = match &ring.crt {
+            let got = match &words.crt {
                 RingCrt::Small(small) => U256::from_u64(small.reconstruct(&residues, j)),
                 RingCrt::Wide(wide) => {
                     wide.reconstruct(&residues, j, &ring.nonzero, ring.small.as_ref())
@@ -294,6 +295,7 @@ fn every_crt_equals_the_multi_limb_path_on_rings_with_one_to_nine_primes() {
 fn native_residues_equal_the_reference_formula() {
     let mut rng = Rng(10);
     for ring in small_rings() {
+        let words = ring.words();
         let q = int::low_u64(&ring.q);
         let mut values: Vec<U256> = [0, 1, q / 2, q / 2 + 1, q - 1]
             .into_iter()
@@ -301,14 +303,14 @@ fn native_residues_equal_the_reference_formula() {
             .map(U256::from_u64)
             .collect();
         values.extend((0..64).map(|_| U256::from_u64(rng.next() % q)));
-        for (i, plan) in ring.plans.iter().enumerate() {
+        for (i, plan) in words.plans.iter().enumerate() {
             let p = plan.modulus();
-            let q_mod_p = ring.q_mod_p[i];
+            let q_mod_p = words.q_mod_p[i];
             // The residue of the centred value by the reference formula.
             let expected: Vec<u64> = values
                 .iter()
                 .map(|x| {
-                    let r = ring.residue(x, i);
+                    let r = words.residue(x, i);
                     if !ring.is_negative(x) {
                         r
                     } else if r >= q_mod_p {
@@ -318,11 +320,10 @@ fn native_residues_equal_the_reference_formula() {
                     }
                 })
                 .collect();
-            assert_eq!(
-                centred_residues(&ring, &Coeffs::from_u256(&ring, values.clone()), i),
-                expected,
-                "q {q}, prime {i}"
-            );
+            let coeffs = Coeffs::from_u256(&ring, values.clone());
+            let mut residues = vec![0; values.len()];
+            centred_residues(&ring, words, &coeffs, i, &mut residues);
+            assert_eq!(residues, expected, "q {q}, prime {i}");
         }
     }
 }
@@ -363,21 +364,21 @@ fn wide_centred_residues_equal_a_big_integer_formula() {
             })
             .collect();
         for d in [64, 256] {
-            let ring = Ring::with_modulus(q, d).unwrap();
+            let ring = Ring::on_words(q, d);
+            let words = ring.words();
             let mut padded = values.clone();
             padded.resize(d, U256::ZERO);
             let mut expected_xs = xs.clone();
             expected_xs.resize(d, BigUint::from(0u32));
-            for (i, plan) in ring.plans.iter().enumerate() {
+            for (i, plan) in words.plans.iter().enumerate() {
                 let expected: Vec<u64> = expected_xs
                     .iter()
                     .map(|x| centred_residue_big(x, &qb, plan.modulus()))
                     .collect();
-                assert_eq!(
-                    centred_residues(&ring, &Coeffs::from_u256(&ring, padded.clone()), i),
-                    expected,
-                    "q {q}, d {d}, prime {i}"
-                );
+                let coeffs = Coeffs::from_u256(&ring, padded.clone());
+                let mut residues = vec![0; d];
+                centred_residues(&ring, words, &coeffs, i, &mut residues);
+                assert_eq!(residues, expected, "q {q}, d {d}, prime {i}");
             }
         }
     }

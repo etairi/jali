@@ -7,76 +7,84 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
 ## Implementation
 
 - **Not audited.** Neither the code nor the parameters have had an independent review.
-- **Constant time on secrets, with the feature `constant-time`, as far as checked.** The
-  prover's work on the witness, the masks and the values derived from them takes no branch and
-  no memory access that depends on them: the Gaussian sampler and the rejection tests
-  ([Gaussian sampling](#gaussian-sampling)), the products with secret polynomials, the modular
-  arithmetic and the transforms, and the witness mapping (the next item). Not covered: the
-  decoding and the verifier, which see public data, the statement compiler, LaBRADOR, which is
-  not zero-knowledge here, the number of rejected attempts, which rejection sampling makes
-  independent of the witness, the checks of an invalid witness, which end in an error, and the
-  compression of the commitment (Power2Round, Decompose and the hints), whose inputs are values
-  that an uncompressed proof sends: the low part of the commitment, and the response to its
-  randomness of an attempt that passed the rejection tests. Moduli of $`2^{64}`$ or more and the
-  transcript were not audited line by line, beyond the run of the next item. A dudect screen of the sampler found no dependence
-  on the candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature none of
-  this is claimed, and the work on secrets may take variable time.
-- **Checked under Memcheck.** `tests/ctgrind.rs` (feature `ctgrind`, run by `tools/ctgrind.sh`, a CI
-  job on x86-64 and AArch64 Linux) proves two relations in the plain mode and one in both modes
-  under Valgrind's Memcheck, one of them with the forms that the witness mapping writes in bits (a
+- **Constant time on secrets, with the feature `constant-time`, as far as checked.** The prover's
+  work on the witness, the masks and the values derived from them takes no branch and no memory
+  access that depends on them: the Gaussian sampler and the rejection tests ([Gaussian
+  sampling](#gaussian-sampling)), the products with secret polynomials, the modular arithmetic and
+  the transforms, and the witness mapping (the next item). Not covered: the decoding and the
+  verifier, which see public data, the statement compiler, LaBRADOR, which is not zero-knowledge
+  here, the number of rejected attempts, which rejection sampling makes independent of the witness,
+  the checks of an invalid witness, which end in an error, and the compression of the commitment
+  (Power2Round, Decompose and the hints), whose inputs are values that an uncompressed proof sends:
+  the low part of the commitment, and the response to its randomness of an attempt that passed the
+  rejection tests. Moduli of $`2^{64}`$ or more and the transcript were not audited line by line,
+  beyond the run of the next item. A dudect screen of the sampler found no dependence on the
+  candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature none of this is
+  claimed, and the work on secrets may take variable time.
+- **Checked under Memcheck.** `tests/ctgrind.rs` (feature `ctgrind`, run by `tools/ctgrind.sh`, a
+  CI job on x86-64 and AArch64 Linux) proves two relations in the plain mode and one in both
+  modes under Valgrind's Memcheck: one with the forms that the witness mapping writes in bits (a
   block with an exact $`\ell_\infty`$ bound, a squared norm with a lower bound, and a constraint of
-  the constant coefficient at another modulus, whose carry the mapping checks by divisibility), with
-  the witnesses and the proof seeds marked undefined, the method of ctgrind: Memcheck reports every
-  branch and memory address that depends on them. The crate marks public what the protocols reveal
-  by design (`src/ct.rs`): the challenges, the decisions of rejection sampling and of the samplers,
-  the verdicts of the checks of a witness, the commitments and the first messages of an attempt, and
-  the responses that passed rejection sampling, whose distribution no longer depends on the witness.
-  The first messages and the commitment enter the compression (Power2Round, Decompose and the hints,
-  not constant time) as values that an uncompressed proof sends. With these marks the check passes
-  with no report, with and without `simd`, on an AMD EPYC (x86-64, rustc 1.100.0, 2026-11-30).
-  Reaching that changed no proof: the checks of a witness, the norms and the moments of the
-  rejection tests gather their verdicts and overflows over every coefficient instead of stopping at
-  the first, comparisons of 256-bit values use `ct_gt` and `ct_lt` (`PartialOrd` tested the
-  `Ordering` it computed by a branch), and the sampler keeps whether its top bits decide apart from
-  the decision (an `Option<bool>` holds its tag in the bits of the decision). Each of these went the
-  same way for every valid witness and proof, so that no time depended on a secret through them, but
+  the constant coefficient at another modulus, whose carry the mapping checks by divisibility), and
+  one also at proof moduli of 70 and 121 bits, whose coefficients take two words. The witnesses
+  and the proof seeds are marked undefined, the method of ctgrind: Memcheck reports every branch
+  and memory address that depends on them. The
+  crate marks public what the protocols reveal by design (`src/ct.rs`): the challenges, the
+  decisions of rejection sampling and of the samplers, the verdicts of the checks of a witness, the
+  commitments and the first messages of an attempt, and the responses that passed rejection
+  sampling, whose distribution no longer depends on the witness. The first messages and the
+  commitment enter the compression (Power2Round, Decompose and the hints, not constant time) as
+  values that an uncompressed proof sends. With these marks the check passes with no report, with
+  and without `simd`, on an AMD EPYC (x86-64, rustc 1.100.0, 2026-12-24), with `simd` through the
+  AVX2 kernels. Valgrind does not run AVX-512, so that its kernels are not covered. Reaching that
+  changed no proof: the checks of a witness, the norms and the moments of the rejection tests
+  gather their verdicts and overflows over every coefficient instead of stopping at the first,
+  comparisons of 256-bit values use `ct_gt` and `ct_lt` (`PartialOrd` tested the `Ordering` it
+  computed by a branch), and the sampler keeps whether its top bits decide apart from the decision
+  (an `Option<bool>` holds its tag in the bits of the decision). Each of these went the same way
+  for every valid witness and proof, so that no time depended on a secret through them, but
   Memcheck saw comparisons of secret values. The run of 2026-11-28, of proofs of an application at
   moduli from $`2^{45}`$ to $`2^{69}`$, marked nothing public and reported these values with the
   secrets. A first run found branches on secrets, fixed since with the same outputs: the CRT
-  reconstruction compared the digits of a centred value from the top until one differed and selected
-  the value by a branch, on every coefficient of a product, the products with secret polynomials
-  included, and the maxima that the prover takes of its witness and its commitment randomness
-  (`Poly::norm_infinity`, the projections of the range proofs) compiled to branches. The reduction
-  of 256-bit values (a shortcut below the modulus) and the centred 256-bit representatives (a branch
-  on the sign), which a witness mapped between rings of different moduli would reach, were fixed
-  with them. On AArch64, where Memcheck did not run, the assembly of these sites was read instead
-  (rustc 1.100.1 on an Apple M4, 2026-11-29, the emitted functions that hold them: the
-  reconstructions of `rns` and `WideCrt`, `Poly::norm_infinity`, the range proofs' projections): the
-  digit comparison, the selections and the maxima compile to `csel`, `cset` and masks, and their
-  branches are on lengths, loop counters and the ring's kind. That reading found the same shortcut
-  below $`2^{64}`$ in the squared norm of polynomials modulo $`2^{128}`$ or more as in the smaller
-  ones, fixed since. An application's proofs under Memcheck with the crate's marks (2026-11-30)
-  found a branch on the witness that the first two relations did not reach, fixed since with the
-  same outputs: the greedy bits of the witness mapping (for a `Norm::LinfExact` block and for the
-  lower bound of a `Norm::L2SquaredRange` block) take each bit from the borrow of a subtraction, and
-  the compiler turned the product of that bit with its weight into a branch on the bit, so on the
-  remaining value, a coefficient of the witness or its squared norm. The witness mapping of 0.4.0
-  thus did not run in constant time in x86-64 code (rustc 1.100.0). The bit is now opaque to the
-  compiler (`core::hint::black_box`), and the third relation reaches that loop: with the fix
-  removed, Memcheck reports it there, from both kinds of block. On AArch64 (rustc 1.100.1, an Apple
-  M4) the same loop without the fix compiles to `cmp`, `csel` and `cset`, with no branch on the
-  value. The same run marked public whether a squared norm fits 64 bits and whether a carry divides,
-  verdicts of the checks of a witness, and whether a value reaches the modulus in the reduction of
-  `Poly::new` modulo $`q\ge2^{64}`$, which the values of a valid proof never do. Memcheck then ran
-  on AArch64 Linux in CI (2026-12-01) and found what the reading of the M4's assembly had not: for
-  the generic AArch64 target the compiler turned the plain conditional subtractions of the scalar
-  NTT's reductions and butterflies into branches on the transformed coefficients of secret
-  polynomials, and the `if` that chose the secret signs of the toolbox's range masks into a branch.
-  With the feature `constant-time` the selections now go through the `cmov` crate's `csel` on
-  AArch64 as through its `cmov` on x86-64 (`src/ct.rs`), the signs are computed, and the check
-  passes on both targets. On an Apple M4 the `csel` path makes proofs 6 % to 12 % slower than the
-  plain comparisons, which compiled to `csel` there (the measure with the feature `constant-time`,
-  below).
+  reconstruction compared the digits of a centred value from the top until one differed and
+  selected the value by a branch, on every coefficient of a product, the products with secret
+  polynomials included, and the maxima that the prover takes of its witness and its commitment
+  randomness (`Poly::norm_infinity`, the projections of the range proofs) compiled to branches. The
+  reduction of 256-bit values (a shortcut below the modulus) and the centred 256-bit
+  representatives (a branch on the sign), which a witness mapped between rings of different moduli
+  would reach, were fixed with them. On AArch64, where Memcheck did not run, the assembly of these
+  sites was read instead (rustc 1.100.1 on an Apple M4, 2026-11-29, the emitted functions that hold
+  them: the reconstructions of `rns` and `WideCrt`, `Poly::norm_infinity`, the range proofs'
+  projections): the digit comparison, the selections and the maxima compile to `csel`, `cset` and
+  masks, and their branches are on lengths, loop counters and the ring's kind. That reading found
+  the same shortcut below $`2^{64}`$ in the squared norm of polynomials modulo $`2^{128}`$ or more
+  as in the smaller ones, fixed since. An application's proofs under Memcheck with the crate's
+  marks (2026-11-30) found a branch on the witness that the first two relations did not reach,
+  fixed since with the same outputs: the greedy bits of the witness mapping (for a
+  `Norm::LinfExact` block and for the lower bound of a `Norm::L2SquaredRange` block) take each bit
+  from the borrow of a subtraction, and the compiler turned the product of that bit with its weight
+  into a branch on the bit, so on the remaining value, a coefficient of the witness or its squared
+  norm. The witness mapping of 0.4.0 thus did not run in constant time in x86-64 code (rustc
+  1.100.0). The bit is now opaque to the compiler (`core::hint::black_box`), and the third relation
+  reaches that loop: with the fix removed, Memcheck reports it there, from both kinds of block. On
+  AArch64 (rustc 1.100.1, an Apple M4) the same loop without the fix compiles to `cmp`, `csel` and
+  `cset`, with no branch on the value. The same run marked public whether a squared norm fits 64
+  bits and whether a carry divides, verdicts of the checks of a witness, and whether a value
+  reaches the modulus in the reduction of `Poly::new` modulo $`q\ge2^{64}`$, which the values of a
+  valid proof never do. Memcheck then ran on AArch64 Linux in CI (2026-12-01) and found what the
+  reading of the M4's assembly had not: for the generic AArch64 target the compiler turned the
+  plain conditional subtractions of the scalar NTT's reductions and butterflies into branches on
+  the transformed coefficients of secret polynomials, and the `if` that chose the secret signs of
+  the toolbox's range masks into a branch. With the feature `constant-time` the selections now go
+  through the `cmov` crate's `csel` on AArch64 as through its `cmov` on x86-64 (`src/ct.rs`), the
+  signs are computed, and the check passes on both targets. On an Apple M4 the
+  `csel` path made the proofs of 0.4.1 6 % to 12 % slower than the plain comparisons, which
+  compiled to `csel` there (the measure with the feature `constant-time`, below). The kernels for
+  NEON came after that run. In their assembly (rustc 1.100.1, for an Apple M4 and for AArch64
+  Linux, 2026-12-24) no coefficient reaches a general register, by a load or by a move from a
+  vector, so that no branch and no address depends on one, and the instructions that take
+  coefficients are among those whose time DIT makes independent of their data (by the list in a
+  mirror of Arm's description of the register, version 2026.09).
 - **Zeroization is best effort.** Owned polynomial, transform, witness and random-state buffers
   are wiped on drop, and so are seeds, once received, and the keys derived from them, with the
   feature `zeroize` (on by default). Without it nothing is wiped by itself, and explicit calls of
@@ -106,7 +114,7 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
     EPYC without AVX-512) and for the generic AArch64 target of a Linux build (the scalar
     transform's reductions and butterflies, found by Memcheck in CI), while a build for an
     Apple M4 had compiled them to `csel`. Before 0.4.1 they were plain comparisons on AArch64,
-    and the inline `csel` makes proofs 6 % to 12 % slower there.
+    and the inline `csel` made the proofs of 0.4.1 6 % to 12 % slower there.
   - signed values and products modulo $`q<2^{64}`$ are reduced by a reciprocal, without a
     division instruction, whose time depends on its operands on most processors.
   - the provers and the commitment run with Arm's data-independent timing (DIT) set, through
@@ -117,12 +125,15 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
     measurements of the GoFetch authors (USENIX Security 2024). On processors without DIT the
     guard does nothing.
 
-  On an Apple M4 the feature makes the sampler about twice as slow and proofs 33 % to 58 % slower:
-  33 % for the plain proof of the example `extractable`, 43 % for its extractable proof and 58 % for
-  the example `possession` (medians of nine interleaved rounds at load 3.8 to 3.9, rustc 1.100.1,
-  2026-11-30). In the same runs the feature of 0.4.0, with plain comparisons on AArch64, cost 19 %,
-  34 % and 48 %, as it had in three earlier rounds (20 %, 35 % and 46 %), of which 4 to 5 points
-  were DIT and 2 to 5 the remainder that the reduction of a 256-bit value takes for every value.
+  On an Apple M4 the feature makes the sampler about twice as slow and proofs 29 % to 58 % slower:
+  29 % for the plain proof of the example `extractable`, 49 % for its extractable proof and 58 % for
+  the example `possession` (medians of nine interleaved rounds at load 4.0 to 4.2, rustc 1.100.1,
+  2026-12-24, with the kernels for NEON). In 0.4.1 it cost 33 %, 43 % and 58 % (the same measure,
+  2026-11-30), and with the feature on in both, these proofs now take 0.67, 0.75 and 0.78 of the
+  time of 0.4.1. The feature of 0.4.0, with plain comparisons on AArch64, had cost 19 %, 34 % and
+  48 % in the runs of 2026-11-30, and 20 %, 35 % and 46 % in three earlier rounds, of which 4 to 5
+  points were DIT and 2 to 5 the remainder that the reduction of a 256-bit value takes for every
+  value.
 
   Without the feature the crate claims nothing about timing: computations on secrets may take
   time that depends on them, and the Memcheck check covers only builds with the feature. Some
@@ -132,13 +143,15 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   remains without the feature is the security of the proofs against an adversary who sees only
   the proofs, and, with the feature `zeroize`, the wiping of secrets.
 - **No `unsafe` code** (`#![forbid(unsafe_code)]`) and no C dependencies in the library, except
-  with the `simd` feature (on by default) on x86-64, and `default-features = false` compiles
-  none. There the module `simd` calls AVX-512 intrinsics, its loads and stores in `unsafe`
-  blocks on arrays and slices whose lengths it checks (the tails of slices under a mask), and a
-  Keccak permutation compiled for BMI1 and BMI2, behind safe functions that check the processor
-  and the lengths, and the rest of the crate denies `unsafe` code (`#![deny(unsafe_code)]`). The
-  kernels return the outputs of the scalar code, which tests compare at the edge values and at
-  every tail length.
+  with the `simd` feature (on by default) on x86-64 and AArch64, and `default-features = false`
+  compiles none. There the module `simd` calls the intrinsics of AVX-512, AVX2 and NEON, its
+  loads and stores in `unsafe` blocks on arrays and slices whose lengths it checks (the tails of
+  slices under a mask with AVX-512), and code of the crate compiled for AVX2 or for BMI1 and
+  BMI2, behind safe functions that check the processor and the lengths, and the rest of the crate
+  denies `unsafe` code (`#![deny(unsafe_code)]`). The kernels return the outputs of the scalar
+  code. Those that compute over primes of their own return the same coefficients, since the
+  products are exact integers before their reduction. Tests compare them at the edge values, at
+  every degree and, for slices of any length, at every tail length.
 - **Formats are unstable.** The API, the proof encoding and the transcripts may change between
   versions, and proofs do not interoperate with other implementations. Since version 0.2 the
   transcripts follow draft-irtf-cfrg-fiat-shamir-04, an Internet-Draft that can still change

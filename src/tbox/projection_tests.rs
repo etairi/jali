@@ -413,9 +413,10 @@ fn projections_equal_the_checked_sums() {
     // The i64 sums from the packed bytes against the checked i128 row sums, for both blocks:
     // values at the largest magnitude the i64 sums take, (2^63 - 1) / n for n columns, with
     // alternating signs, one above it (the checked path), small and random values, widths that
-    // are not multiples of 4 (the checked path), a value that overflows i128 and a wrong length.
+    // are not multiples of 4 (the checked path), whole and partial blocks and parts of columns, a
+    // value that overflows i128 and a wrong length.
     let mut rng = Rng(16);
-    for cols in [0usize, 1, 3, 4, 8, 64, 100, 192, 2048] {
+    for cols in [0usize, 1, 3, 4, 8, 64, 100, 128, 192, 2048, 2052, 4356] {
         let matrices = Projections::for_tests(&[cols as u8; 32], cols, cols);
         let limit = i128::from(i64::MAX) / cols.max(1) as i128;
         for case in 0..6 {

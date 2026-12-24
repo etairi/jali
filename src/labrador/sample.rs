@@ -205,6 +205,14 @@ impl Projection {
         Ok(())
     }
 
+    /// The next `N` columns as [`Projection::column_bytes`] returns them, for an `N` that
+    /// divides [`PROJECTION_BLOCK`] and reads of `N` columns alone.
+    pub(crate) fn columns<const N: usize>(&mut self) -> Result<&[[u8; 64]; N], Error> {
+        const { assert!(PROJECTION_BLOCK.is_multiple_of(N)) };
+        let columns = self.bytes.take(64 * N)?.as_chunks().0;
+        Ok(columns.first_chunk().expect("N columns"))
+    }
+
     /// The next column: 256 entries in $`\{-1,0,1\}`$.
     pub(crate) fn column(&mut self, out: &mut [i8; 256]) -> Result<(), Error> {
         let bytes = self.bytes.take(64)?;

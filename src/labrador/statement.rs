@@ -344,14 +344,18 @@ fn evaluate(
         let (lo, hi) = if i <= j { (*i, *j) } else { (*j, *i) };
         ring.add_assign(&mut value, &ring.poly_mul(a, &pairs[pair_index(lo, hi, r)]));
     }
-    let mut acc = vec![0u64; k];
+    let mut sum = Secret::new(ring.sums(1));
+    let mut hat = vec![0u64; k];
     for (i, offset, phi) in &c.linear {
         for (x, poly) in phi.chunks_exact(d).enumerate() {
             let at = (offset + x) * k;
-            ring.mac(&mut acc, &ring.ntt(poly), &hats[*i][at..at + k]);
+            ring.ntt_into(poly, &mut hat);
+            ring.mac(&mut sum, 0, &hat, &hats[*i][at..at + k]);
         }
     }
-    ring.add_assign(&mut value, &ring.intt(acc));
+    let mut linear = vec![0u64; d];
+    ring.finish_into(&mut sum, 0, &mut linear);
+    ring.add_assign(&mut value, &linear);
     value
 }
 
@@ -411,7 +415,7 @@ impl Relation for Statement {
             return Err(Error::Dimension);
         }
         let ring = &self.ring;
-        let (d, k, r, n) = (ring.degree(), ring.hat_len(), self.r, self.n);
+        let (d, r, n) = (ring.degree(), self.r, self.n);
         let mut quad: Vec<(usize, usize, Vec<u64>)> = Vec::new();
         let mut constant = vec![0u64; d];
         let weighted: Vec<(&Constraint, &Vec<u64>)> = self
@@ -445,25 +449,26 @@ impl Relation for Statement {
             (live[j] && !c.linear.is_empty()).then(|| ring.ntt(w))
         });
         let phi = crate::par::map(r, |i| {
-            let mut hat = vec![0u64; n * k];
-            let mut touched = false;
+            // The sums of this vector's polynomials, once a constraint has a term in it.
+            let mut sums = None;
+            let mut hat = vec![0u64; ring.hat_len()];
             for ((c, _), w) in weighted.iter().zip(&weights) {
                 let Some(w) = w else { continue };
                 for (vector, offset, phi) in &c.linear {
                     if *vector != i {
                         continue;
                     }
-                    touched = true;
+                    let sums = sums.get_or_insert_with(|| ring.sums(n));
                     for (x, poly) in phi.chunks_exact(d).enumerate() {
-                        let at = (offset + x) * k;
-                        ring.mac(&mut hat[at..at + k], w, &ring.ntt(poly));
+                        ring.ntt_into(poly, &mut hat);
+                        ring.mac(sums, offset + x, w, &hat);
                     }
                 }
             }
             let mut out = vec![0u64; n * d];
-            if touched {
-                for (h, o) in hat.chunks_exact_mut(k).zip(out.chunks_exact_mut(d)) {
-                    ring.intt_into(h, o);
+            if let Some(mut sums) = sums {
+                for (x, o) in out.chunks_exact_mut(d).enumerate() {
+                    ring.finish_into(&mut sums, x, o);
                 }
             }
             out

@@ -69,6 +69,7 @@ fn native_ring_operations_equal_big_integer_ones() {
     let mut rng = Rng(21);
     for q in moduli() {
         let ring = Ring::with_modulus(q, 64).unwrap();
+        let on_words = Ring::on_words(q, 64);
         let qb = big(&q);
         let half = &qb >> 1u32;
         let xs = values(&q, &mut rng);
@@ -90,9 +91,10 @@ fn native_ring_operations_equal_big_integer_ones() {
                 "q {q} x {a}"
             );
             // residues modulo every selected prime
-            for (i, plan) in ring.plans.iter().enumerate() {
+            for (i, plan) in on_words.words().plans.iter().enumerate() {
                 let p = BigUint::from(plan.modulus());
-                assert_eq!(BigUint::from(ring.residue(a, i)), &ab % &p, "q {q} x {a}");
+                let residue = on_words.words().residue(a, i);
+                assert_eq!(BigUint::from(residue), &ab % &p, "q {q} x {a}");
             }
             // products, and the scaled sums of polynomials in the ring's coefficient width
             let expect: Vec<U256> = xs.iter().map(|b| u256(&((&ab * big(b)) % &qb))).collect();

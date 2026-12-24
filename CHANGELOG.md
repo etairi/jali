@@ -7,8 +7,43 @@ versioning](https://semver.org); before 1.0, a minor version may break the API.
 
 Proofs and transcripts are those of 0.4.1, in both modes and with every feature.
 
+### Added
+
+- Kernels for AVX2 on x86-64 and for NEON on AArch64 (feature `simd`, on by default), chosen at
+  run time. They compute the products in the rings of the LNP22 proofs for every modulus below
+  2<sup>126</sup> and in every ring of LaBRADOR: the transforms, the sums of products and the CRT
+  run in lanes of 32 bits, eight at a time with AVX2 and four with NEON, over primes below
+  2<sup>31</sup>/3 in place of the primes of 62 bits, for which neither instruction set has a
+  multiplication. The products are exact integers before their reduction, so the coefficients and
+  the proofs do not depend on the primes. On x86-64 the kernels for AVX-512 IFMA still go first,
+  and the loops of LaBRADOR's projection and of its column sums are compiled for AVX2 as well. The
+  module `simd`, the one that may use `unsafe` code, is now compiled on AArch64 too, and
+  `JALI_SCALAR` keeps the scalar code there as on x86-64.
+
+  Against 0.4.1 on one thread, over six statements of the LNP22 proofs and eight LaBRADOR
+  relations, four of them on the EPYC (the least of 6 to 12 runs, alternating with those of 0.4.1,
+  rustc 1.100, 24 December 2026, both machines under other load):
+
+  | Time relative to 0.4.1 | LNP22, prove | LNP22, verify | LaBRADOR, prove | LaBRADOR, verify |
+  | --- | ---: | ---: | ---: | ---: |
+  | Apple M4 (NEON) | 0.66 to 0.79 | 0.76 to 0.90 | 0.47 to 0.52 | 0.46 to 0.55 |
+  | AMD EPYC Milan (AVX2) | 0.45 to 0.58 | 0.58 to 0.74 | 0.16 to 0.21 | 0.20 to 0.26 |
+
+  With the feature `constant-time` on in both, the examples `extractable` and `possession` take
+  0.67 to 0.78 of the time of 0.4.1 to prove on the M4.
+
 ### Changed
 
+- LaBRADOR's column sums (the aggregated projection constraints) add 26-bit limbs of all λ
+  residues of a column together, in 32-bit lanes that need no carries, in safe code on every
+  target. This replaces the kernels for AVX-512VL and AVX-512VBMI.
+- The approximate range proofs compute the projection of the toolbox from tables of the 16 signed
+  sums that half a byte of the public matrix selects, in parallel with the feature `parallel`.
+- A ring of LaBRADOR takes as few primes as let a sum hold 64 products, not 2<sup>32</sup>, and
+  a sum that is full moves its value out and goes on.
+- `aes` is 0.9.4 or later, which encrypts twice as fast on AArch64 as 0.9.3.
+- The constant-time check under Memcheck (`tests/ctgrind.rs`) also covers proofs at moduli of two
+  words, of 70 and 121 bits.
 - The dependency `side-channel-toolkit` (feature `constant-time` only) is 0.2.6 or a later 0.2
   release, in place of 0.1. What this crate uses of it works as before: the guard sets DIT
   behind the same speculation barrier, and the hooks of the feature `ctgrind` make the same

@@ -31,8 +31,8 @@ include = [
 
 [dependencies]
 # Their feature `zeroize` wipes the key schedule and the counter on drop: this crate's feature
-# `zeroize` turns it on.
-aes = "0.9"
+# `zeroize` turns it on. `aes` 0.9.4 or later: 0.9.3 takes twice as long on AArch64.
+aes = "0.9.4"
 ctr = "0.10"
 keccak = "0.2"
 # 0.7.10 or later: 0.7.0 to 0.7.8 are yanked, and 0.7.6 fixed carry and timing bugs.
@@ -87,10 +87,10 @@ zeroize = ["aes/zeroize", "ctr/zeroize"]
 serde = ["dep:serde", "dep:serde_json"]
 test-utils = []
 parallel = ["dep:rayon"]
-# Kernels chosen at run time on processors that have the instructions (AVX-512, BMI1 and BMI2
-# on x86-64), with the same outputs as the scalar code, which runs everywhere else. On by
-# default. The one module that holds the kernels may use unsafe code, and without default
-# features the crate compiles no unsafe code at all.
+# Kernels chosen at run time on processors that have the instructions (AVX-512, AVX2, BMI1 and
+# BMI2 on x86-64, NEON on AArch64), with the same outputs as the scalar code, which runs
+# everywhere else. On by default. The one module that holds the kernels may use unsafe code, and
+# without default features the crate compiles no unsafe code at all.
 simd = []
 
 [[bench]]

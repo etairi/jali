@@ -1,4 +1,5 @@
 use super::{
+    Lanes,
     int::{self, Divisor64},
     mod128::{Mod128, add_mod128, shoup_mul128, sub_mod128},
     ntt::{NttPlan, add_mod, pow_mod, shoup, shoup_mul, sub_mod},
@@ -177,8 +178,6 @@ fn shoup_mul128_word(v: u64, w: u128, w_shoup: u128, q: u128) -> u128 {
 pub(crate) struct SmallCrt {
     garner: Garner,
     q: u64,
-    /// $`\lfloor q/2\rfloor`$: canonical values above it are negative when centred.
-    pub(crate) half_q: u64,
     /// $`M_j\bmod q`$, with Shoup constants modulo $`q`$.
     prefixes_q: Vec<(u64, u64)>,
     /// $`P\bmod q`$.
@@ -193,7 +192,6 @@ impl SmallCrt {
         Self {
             garner,
             q,
-            half_q: q / 2,
             prefixes_q: prefixes
                 .iter()
                 .map(|m| (modulo(m), shoup(modulo(m), q)))
@@ -469,6 +467,75 @@ impl WordReducer {
     }
 }
 
+/// The transform domains of products, in the order in which a ring tries them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Backend {
+    /// The primes of `IFMA_PRIMES`, with AVX-512 IFMA.
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    Ifma,
+    /// Primes below $`2^{31}/3`$ in lanes of 32 bits, with AVX2 or NEON.
+    Lanes,
+    /// The primes of `NTT_PRIMES`, with AVX-512 or in scalar code.
+    Words,
+}
+impl Backend {
+    /// All of them, in order.
+    pub(crate) const ALL: &[Self] = &[
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        Self::Ifma,
+        Self::Lanes,
+        Self::Words,
+    ];
+}
+
+/// The transform domain of a ring with the exact way there and back.
+#[derive(Debug)]
+pub(crate) enum Domain {
+    /// Primes in lanes of 32 bits, for $`q<2^{126}`$.
+    Lanes(Lanes),
+    /// Primes in words.
+    Words(Box<Words>),
+}
+impl Domain {
+    /// The backend whose primes the transforms are over.
+    pub(crate) fn backend(&self) -> Backend {
+        match self {
+            Self::Lanes(_) => Backend::Lanes,
+            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+            Self::Words(words) if !words.ifma.is_empty() => Backend::Ifma,
+            Self::Words(_) => Backend::Words,
+        }
+    }
+}
+
+/// Transforms, residues and CRT over primes in words: the first ones of `NTT_PRIMES` in
+/// Montgomery form with $`R=2^{64}`$, or as many of `IFMA_PRIMES` with $`R=2^{52}`$.
+#[derive(Debug)]
+pub(crate) struct Words {
+    pub(crate) plans: Vec<NttPlan>,
+    /// The IFMA tables of the plans over `IFMA_PRIMES`, through which transforms, products and
+    /// inverses then go ([`crate::math::rns`]). Empty over `NTT_PRIMES`.
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    pub(crate) ifma: Vec<crate::simd::IfmaPlan>,
+    /// Native remainders of two-word values modulo each prime.
+    pub(crate) reducers: Vec<WordReducer>,
+    /// The primes as divisors.
+    pub(crate) divisors: Vec<Divisor64>,
+    /// $`q\bmod p_i`$ for each prime.
+    pub(crate) q_mod_p: Vec<u64>,
+    pub(crate) crt: RingCrt,
+    /// The modulus when $`q<2^{64}`$.
+    small: Option<u64>,
+    /// Number of 64-bit words that canonical values can occupy.
+    width: usize,
+    /// The multi-limb reference CRT and its digit factors
+    /// $`(p_0\cdots p_{i-1})^{-1}\bmod p_i`$, kept as a test oracle.
+    #[cfg(test)]
+    pub(crate) multi_limb: Crt,
+    #[cfg(test)]
+    pub(crate) inverses: Vec<u64>,
+}
+
 /// Validated ring and exact RNS context, shared by polynomial values.
 ///
 /// Moduli lie in $`[2,2^{256})`$; degrees are powers of two from 64 to 1024. Coefficients are
@@ -488,29 +555,9 @@ pub struct Ring {
     pub(crate) narrow: Option<u128>,
     /// Native products, multipliers and CRT when $`2^{63}\le q<2^{126}`$.
     pub(crate) wide: Option<Mod128>,
-    /// Native remainders of two-word values modulo each selected prime.
-    pub(crate) reducers: Vec<WordReducer>,
-    /// Number of 64-bit words that canonical values can occupy.
-    pub(crate) words: usize,
     pub(crate) d: usize,
-    pub(crate) plans: Vec<NttPlan>,
-    /// The IFMA tables of the plans, when the ring takes the primes of `IFMA_PRIMES`: where the
-    /// IFMA kernels run and as many of them as of `NTT_PRIMES` exceed the bound of
-    /// [`Ring::with_modulus`]. Transforms, products and inverses then go through them (Montgomery
-    /// form with $`R=2^{52}`$, [`crate::math::rns`]). Empty otherwise.
-    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-    pub(crate) ifma: Vec<crate::simd::IfmaPlan>,
-    /// The selected primes as divisors.
-    pub(crate) divisors: Vec<Divisor64>,
-    /// $`q\bmod p_i`$ for each selected prime.
-    pub(crate) q_mod_p: Vec<u64>,
-    pub(crate) crt: RingCrt,
-    /// The multi-limb reference CRT and its digit factors
-    /// $`(p_0\cdots p_{i-1})^{-1}\bmod p_i`$, kept as a test oracle.
-    #[cfg(test)]
-    pub(crate) multi_limb: Crt,
-    #[cfg(test)]
-    pub(crate) inverses: Vec<u64>,
+    rns_primes: usize,
+    pub(crate) domain: Domain,
 }
 impl PartialEq for Ring {
     fn eq(&self, rhs: &Self) -> bool {
@@ -529,6 +576,110 @@ fn basis<const C: usize>(prefixes: &[U576], product: &U576) -> Basis<C> {
     }
 }
 
+/// The arithmetic in 32-bit lanes over as few primes, two or more, as let a sum hold [`NADDS`]
+/// products: a coefficient is an integer of at most $`128d\lfloor q/2\rfloor^2`$ in magnitude,
+/// and the CRT of the lanes takes integers up to $`\frac{49}{100}P`$. `None` from $`2^{126}`$ on
+/// and where the kernels do not run.
+fn lanes(q: &U256, d: usize, wide: Option<&Mod128>) -> Option<Lanes> {
+    let half = q.shr_vartime(1).resize::<{ U576::LIMBS }>();
+    let largest = half
+        .wrapping_mul(&half)
+        .wrapping_mul(&U576::from_u64((100 * NADDS * d) as u64));
+    let mut limit = U576::from_u64(49);
+    let last = Lanes::primes().into_iter().position(|p| {
+        limit = limit.wrapping_mul(&U64::from_u64(p));
+        limit >= largest
+    })?;
+    let count = (last + 1).max(2);
+    match wide {
+        Some(q) => Lanes::double(q, d, count),
+        None => Lanes::new(int::to_u64(q).filter(|q| *q < 1 << 63)?, d, count),
+    }
+}
+
+impl Words {
+    /// For the primes `chosen` with primitive 2048-th roots, whose product exceeds the bound of
+    /// [`Ring::with_modulus`].
+    fn new(
+        q: &U256,
+        d: usize,
+        chosen: &[(u64, u64)],
+        wide: Option<&Mod128>,
+    ) -> Result<Self, Error> {
+        #[cfg(test)]
+        let (mut product, mut prefixes, mut inverses) = (U576::ONE, Vec::new(), Vec::new());
+        let mut plans = Vec::new();
+        let mut divisors = Vec::new();
+        for (p, root) in chosen {
+            let divisor = Divisor64::new(*p);
+            #[cfg(test)]
+            {
+                prefixes.push(product);
+                inverses.push(pow_mod(divisor.rem(&product), p - 2, *p));
+                product = product.wrapping_mul(&U64::from_u64(*p));
+            }
+            // A copy of the shared plan: an `Arc` here would cost a dependent load per value in
+            // the product loops (about 1.4% of a Kyber verification, measured 2026-11-16).
+            plans.push(
+                NttPlan::shared(*p, d, pow_mod(*root, (1024 / d) as u64, *p))?
+                    .as_ref()
+                    .clone(),
+            );
+            divisors.push(divisor);
+        }
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        let ifma: Vec<crate::simd::IfmaPlan> = if plans[0].modulus() < 1 << 51 {
+            plans
+                .iter()
+                .map(|plan| crate::simd::IfmaPlan::new(plan.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let primes: Vec<u64> = plans.iter().map(|plan| plan.modulus()).collect();
+        let small = int::to_u64(q);
+        let crt = match small.filter(|q| *q < 1 << 63) {
+            Some(q) => RingCrt::Small(SmallCrt::new(q, &primes)),
+            None => {
+                let q = NonZero::new(*q).expect("modulus at least two");
+                RingCrt::Wide(WideCrt::new(&q, &primes, wide))
+            }
+        };
+        Ok(Self {
+            plans,
+            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+            ifma,
+            reducers: primes.iter().map(|p| WordReducer::new(*p)).collect(),
+            q_mod_p: divisors.iter().map(|p| p.rem(q)).collect(),
+            divisors,
+            crt,
+            small,
+            width: int::bits(&(q.wrapping_sub(&U256::ONE))).div_ceil(64).max(1) as usize,
+            #[cfg(test)]
+            multi_limb: match prefixes.len() {
+                ..=4 => Crt::Four(basis(&prefixes, &product)),
+                5..=6 => Crt::Six(basis(&prefixes, &product)),
+                _ => Crt::Nine(basis(&prefixes, &product)),
+            },
+            #[cfg(test)]
+            inverses,
+        })
+    }
+    /// $`x\bmod p_i`$ for a canonical value, reading only the words that $`q`$ can occupy.
+    #[inline]
+    pub(crate) fn residue(&self, x: &U256, i: usize) -> u64 {
+        let p = &self.divisors[i];
+        match self.width {
+            // q <= p_i: a canonical value is its own residue. The test reads `small`, since
+            // q = 2^64 also takes one word.
+            1 if self.small.is_some_and(|q| q <= p.value()) => int::low_u64(x),
+            1 | 2 => self.reducers[i].reduce(int::low_u128(x)),
+            3 => p.rem(&x.resize::<{ U192::LIMBS }>()),
+            _ => p.rem(x),
+        }
+    }
+}
+
 impl Ring {
     /// Construct a ring from an `i128` modulus, as [`Ring::with_modulus`].
     pub fn new(q: i128, d: usize) -> Result<Arc<Self>, Error> {
@@ -539,12 +690,25 @@ impl Ring {
     }
     /// Construct a ring, choosing enough RNS primes for 128 accumulated products.
     ///
-    /// The primes are taken in the order of `NTT_PRIMES` until their product exceeds
-    /// $`(q-1)^2\cdot d\cdot128`$, which nine primes do for every $`q<2^{256}`$. Where the
-    /// IFMA kernels run, the ring takes as many primes of `IFMA_PRIMES` instead when their
-    /// product exceeds the bound too, so the number of primes does not change: the exact CRT
-    /// gives the same coefficients.
+    /// Products are exact integers before their reduction modulo $`q`$, so the coefficients do
+    /// not depend on the primes. The primes of `NTT_PRIMES` are taken in order until their
+    /// product exceeds $`(q-1)^2\cdot d\cdot128`$, which nine primes do for every
+    /// $`q<2^{256}`$. With the feature `simd` and a processor that has the instructions, a ring
+    /// takes other primes instead: as many of 51 bits where AVX-512 IFMA runs and their product
+    /// suffices, and primes below $`2^{31}/3`$ for $`q<2^{126}`$ where AVX2 or NEON runs.
     pub fn with_modulus(q: U256, d: usize) -> Result<Arc<Self>, Error> {
+        let ring = Self::over(q, d, Backend::ALL)?;
+        Ok(ring.expect("primes in words run everywhere"))
+    }
+    /// The ring over the first of `backends` that serves the modulus and runs here. Transforms
+    /// of two rings mix only if both are over the same one, which `PartialEq` does not compare:
+    /// outside the tests every ring takes [`Backend::ALL`], whose choice is the same throughout
+    /// a process.
+    pub(crate) fn over(
+        q: U256,
+        d: usize,
+        backends: &[Backend],
+    ) -> Result<Option<Arc<Self>>, Error> {
         if q < U256::from_u8(2) {
             return Err(Error::Parameter("ring modulus"));
         }
@@ -557,104 +721,66 @@ impl Ring {
             .wrapping_mul(&qm1)
             .wrapping_mul(&U576::from_u64((d * NADDS) as u64))
             .wrapping_add(&U576::ONE);
-        let mut count = 0;
-        let mut product = U576::ONE;
-        for (p, _) in NTT_PRIMES {
-            count += 1;
-            product = product.wrapping_mul(&U64::from_u64(p));
-            if product > bound {
+        let suffices = |primes: &[(u64, u64)]| {
+            let product = primes.iter().fold(U576::ONE, |acc, (p, _)| {
+                acc.wrapping_mul(&U64::from_u64(*p))
+            });
+            product > bound
+        };
+        let count = (1..=NTT_PRIMES.len())
+            .find(|count| suffices(&NTT_PRIMES[..*count]))
+            .ok_or(Error::Overflow)?;
+        let wide = Mod128::new(&q);
+        let mut domain = None;
+        for backend in backends {
+            domain = match backend {
+                #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+                Backend::Ifma => crate::simd::IFMA_PRIMES
+                    .get(..count)
+                    .filter(|primes| crate::simd::ifma() && suffices(primes))
+                    .map(|primes| Words::new(&q, d, primes, wide.as_ref()))
+                    .transpose()?
+                    .map(|words| Domain::Words(Box::new(words))),
+                Backend::Lanes => lanes(&q, d, wide.as_ref()).map(Domain::Lanes),
+                Backend::Words => {
+                    let words = Words::new(&q, d, &NTT_PRIMES[..count], wide.as_ref())?;
+                    Some(Domain::Words(Box::new(words)))
+                }
+            };
+            if domain.is_some() {
                 break;
             }
         }
-        if product <= bound {
-            return Err(Error::Overflow);
-        }
-        #[allow(unused_mut)]
-        let mut chosen: Vec<(u64, u64)> = NTT_PRIMES[..count].to_vec();
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        if crate::simd::ifma() && count <= crate::simd::IFMA_PRIMES.len() {
-            let ifma = &crate::simd::IFMA_PRIMES[..count];
-            let product = ifma.iter().fold(U576::ONE, |acc, (p, _)| {
-                acc.wrapping_mul(&U64::from_u64(*p))
-            });
-            if product > bound {
-                chosen = ifma.to_vec();
-            }
-        }
-        let mut product = U576::ONE;
-        let mut plans = Vec::new();
-        let mut divisors = Vec::new();
-        let mut q_mod_p = Vec::new();
-        #[cfg(test)]
-        let (mut prefixes, mut inverses) = (Vec::new(), Vec::new());
-        for (p, root) in chosen {
-            let divisor = Divisor64::new(p);
-            #[cfg(test)]
-            {
-                prefixes.push(product);
-                inverses.push(pow_mod(divisor.rem(&product), p - 2, p));
-            }
-            // A copy of the shared plan: an `Arc` here would cost a dependent load per value in
-            // the product loops (about 1.4% of a Kyber verification, measured 2026-11-16).
-            plans.push(
-                NttPlan::shared(p, d, pow_mod(root, (1024 / d) as u64, p))?
-                    .as_ref()
-                    .clone(),
-            );
-            q_mod_p.push(divisor.rem(&q));
-            divisors.push(divisor);
-            product = product.wrapping_mul(&U64::from_u64(p));
-        }
-        debug_assert!(product > bound);
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        let ifma: Vec<crate::simd::IfmaPlan> = if plans[0].modulus() < 1 << 51 {
-            plans
-                .iter()
-                .map(|plan| crate::simd::IfmaPlan::new(plan.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let nonzero = NonZero::new(q).expect("modulus at least two");
-        let primes: Vec<u64> = plans.iter().map(|plan| plan.modulus()).collect();
-        let wide = Mod128::new(&q);
-        let crt = match int::to_u64(&q).filter(|q| *q < 1 << 63) {
-            Some(q) => RingCrt::Small(SmallCrt::new(q, &primes)),
-            None => RingCrt::Wide(WideCrt::new(&nonzero, &primes, wide.as_ref())),
-        };
-        Ok(Arc::new(Self {
-            q,
-            nonzero,
-            half: q.shr_vartime(1),
-            small: int::to_u64(&q).map(Divisor64::new),
-            word: int::to_u64(&q).filter(|q| *q < 1 << 63),
-            narrow: int::to_u128(&q),
-            wide,
-            reducers: primes.iter().map(|p| WordReducer::new(*p)).collect(),
-            words: int::bits(&(q.wrapping_sub(&U256::ONE))).div_ceil(64).max(1) as usize,
-            d,
-            plans,
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            ifma,
-            divisors,
-            q_mod_p,
-            crt,
-            #[cfg(test)]
-            multi_limb: match prefixes.len() {
-                ..=4 => Crt::Four(basis(&prefixes, &product)),
-                5..=6 => Crt::Six(basis(&prefixes, &product)),
-                _ => Crt::Nine(basis(&prefixes, &product)),
-            },
-            #[cfg(test)]
-            inverses,
+        Ok(domain.map(|domain| {
+            Arc::new(Self {
+                q,
+                nonzero: NonZero::new(q).expect("modulus at least two"),
+                half: q.shr_vartime(1),
+                small: int::to_u64(&q).map(Divisor64::new),
+                word: int::to_u64(&q).filter(|q| *q < 1 << 63),
+                narrow: int::to_u128(&q),
+                wide,
+                d,
+                rns_primes: count,
+                domain,
+            })
         }))
     }
-    /// The native CRT, when $`q<2^{63}`$.
-    #[inline]
-    pub(crate) fn small_crt(&self) -> Option<&SmallCrt> {
-        match &self.crt {
-            RingCrt::Small(small) => Some(small),
-            RingCrt::Wide(_) => None,
+    /// Test only: the ring of [`Ring::with_modulus`] over primes in words.
+    #[cfg(test)]
+    pub(crate) fn on_words(q: U256, d: usize) -> Arc<Self> {
+        let backends = Backend::ALL.iter().copied();
+        let backends: Vec<Backend> = backends.filter(|b| *b != Backend::Lanes).collect();
+        Self::over(q, d, &backends)
+            .unwrap()
+            .expect("primes in words")
+    }
+    /// Test only: the arithmetic of a ring over primes in words.
+    #[cfg(test)]
+    pub(crate) fn words(&self) -> &Words {
+        match &self.domain {
+            Domain::Words(words) => words,
+            Domain::Lanes(_) => panic!("a ring over primes in words"),
         }
     }
     /// Coefficient modulus.
@@ -669,9 +795,10 @@ impl Ring {
     pub fn coefficient_bits(&self) -> u32 {
         int::bits(&self.q.wrapping_sub(&U256::ONE))
     }
-    /// Number of NTT primes selected for exact multiplication.
+    /// Number of primes of `NTT_PRIMES` that exact multiplication takes in this ring. The SIMD
+    /// kernels may compute over others.
     pub fn rns_primes(&self) -> usize {
-        self.plans.len()
+        self.rns_primes
     }
 
     /// The modulus as `i128`, for tests over moduli below $`2^{127}`$.
@@ -817,19 +944,6 @@ impl Ring {
         let magnitude = *self.magnitude(x).as_int();
         let negative = crypto_bigint::ctutils::Choice::from_u8_lsb(u8::from(self.is_negative(x)));
         crypto_bigint::ctutils::CtSelect::ct_select(&magnitude, &magnitude.wrapping_neg(), negative)
-    }
-    /// $`x\bmod p_i`$ for a canonical value, reading only the words that $`q`$ can occupy.
-    #[inline]
-    pub(crate) fn residue(&self, x: &U256, i: usize) -> u64 {
-        let p = &self.divisors[i];
-        match self.words {
-            // q <= p_i: a canonical value is its own residue. The test reads `small`, since
-            // q = 2^64 also takes one word.
-            1 if self.small.is_some_and(|q| q.value() <= p.value()) => int::low_u64(x),
-            1 | 2 => self.reducers[i].reduce(int::low_u128(x)),
-            3 => p.rem(&x.resize::<{ U192::LIMBS }>()),
-            _ => p.rem(x),
-        }
     }
 }
 

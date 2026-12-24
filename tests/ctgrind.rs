@@ -2,9 +2,10 @@
 //! (`tools/ctgrind.sh`). The witnesses and the proof seeds are marked undefined, so that Memcheck
 //! reports every branch and memory address that depends on them. The crate marks public what
 //! the protocols reveal by design (`src/ct.rs`), so that the check passes with no report. The
-//! relations are those of `examples/possession.rs` (plain mode), `examples/extractable.rs`
-//! (both modes) and one of `tests/placement.rs` with the forms that the witness mapping writes
-//! in digits (plain mode). Outside Valgrind the test only runs the operations.
+//! relations are those of `examples/possession.rs` (plain mode, also at proof moduli of two
+//! words), `examples/extractable.rs` (both modes) and one of `tests/placement.rs` with the forms
+//! that the witness mapping writes in digits (plain mode). Outside Valgrind the test only runs
+//! the operations.
 #![cfg(feature = "ctgrind")]
 
 use jali::{
@@ -18,7 +19,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod common;
 use common::{
     SplitMix64,
-    params::{fit_upward, lifting_threshold, range_width},
+    params::{even_divisors, fit_upward, fit_wide, lifting_threshold, power_plus, range_width},
     ring::poly,
 };
 
@@ -53,15 +54,15 @@ fn secret_seed(b: u8) -> [u8; 32] {
 fn provers_under_memcheck() {
     #[cfg(feature = "serde")]
     possession();
+    two_words();
     kyber();
     forms();
     phase("done");
 }
 
-/// The possession relation: (s0 - 1)(5 - x0) - 1 = 0 mod 13, with s0 = 5, x0 = -5 (its
-/// parameters are read from JSON, hence the feature `serde`).
-#[cfg(feature = "serde")]
-fn possession() {
+/// The possession relation, (s0 - 1)(5 - x0) - 1 = 0 mod 13, and its secret witness with
+/// s0 = 5 and x0 = -5.
+fn possession_relation() -> (Statement, BTreeMap<String, Vec<Poly>>) {
     let source = Ring::new(13, 128).unwrap();
     let mut statement = Statement::new(source.clone());
     statement.var("s", 8, Norm::L2Squared(128)).unwrap();
@@ -88,10 +89,6 @@ fn possession() {
         .add(&constant(-1).unwrap())
         .unwrap();
     statement.eq_mod_p(equation).unwrap();
-    let params =
-        jali::params::TboxParams::from_json(include_str!("../examples/fixtures/possession.json"))
-            .unwrap();
-    let compiled = statement.compile(params).unwrap();
     let with = |first: i128, count: usize| -> Vec<Poly> {
         (0..count)
             .map(|i| {
@@ -102,6 +99,18 @@ fn possession() {
             .collect()
     };
     let witness = BTreeMap::from([("s".into(), with(5, 8)), ("x".into(), with(-5, 2))]);
+    (statement, witness)
+}
+
+/// The possession relation with the parameters of the example, which are read from JSON, hence
+/// the feature `serde`.
+#[cfg(feature = "serde")]
+fn possession() {
+    let (statement, witness) = possession_relation();
+    let params =
+        jali::params::TboxParams::from_json(include_str!("../examples/fixtures/possession.json"))
+            .unwrap();
+    let compiled = statement.compile(params).unwrap();
     phase("possession: prove (plain)");
     let proof = compiled
         .prove_bytes_with_seed([33; 32], &witness, b"ctgrind/possession", secret_seed(44))
@@ -110,6 +119,55 @@ fn possession() {
     compiled
         .verify_bytes([33; 32], &proof, b"ctgrind/possession")
         .unwrap();
+}
+
+/// The factorization of $`2^{120}+524`$, from Sage.
+const FACTORS_120: [(&str, u32); 6] = [
+    ("2", 2),
+    ("3", 1),
+    ("5", 2),
+    ("7", 1),
+    ("786763", 1),
+    ("804518911385679509648308237", 1),
+];
+
+/// The possession relation at two proof moduli of two words, with parameters fitted for this
+/// test only: a prime of 70 bits at degree 128 and $`2^{120}+525`$ at degree 64. The kernels in
+/// lanes of 32 bits split a coefficient of two words into three digits below $`2^{94}`$ and into
+/// four above. The factorizations of $`q-1`$ are from Sage.
+fn two_words() {
+    const FACTORS_70: [(&str, u32); 6] = [
+        ("2", 2),
+        ("3", 1),
+        ("239", 1),
+        ("2357", 1),
+        ("16333", 1),
+        ("7253008849", 1),
+    ];
+    let (statement, witness) = possession_relation();
+    let q70 = U256::from_u128(800_797_850_806_849_111_093);
+    let cases = [
+        ("ctgrind-70-bits-test-only", q70, 128, FACTORS_70),
+        (
+            "ctgrind-121-bits-test-only",
+            power_plus(120, 525),
+            64,
+            FACTORS_120,
+        ),
+    ];
+    for (id, q, degree, factors) in cases {
+        let req = statement.requirements(degree, q).unwrap();
+        let params = fit_wide(&req, id, q, &even_divisors(&q, &factors), degree).unwrap();
+        let compiled = statement.compile(params).unwrap();
+        phase(&format!("{id}: prove (plain)"));
+        let proof = compiled
+            .prove_bytes_with_seed([34; 32], &witness, b"ctgrind/wide", secret_seed(47))
+            .unwrap();
+        phase(&format!("{id}: verify"));
+        compiled
+            .verify_bytes([34; 32], &proof, b"ctgrind/wide")
+            .unwrap();
+    }
 }
 
 /// The Kyber-1024 key relation: A w = t, w ternary. t is computed from w before w is marked

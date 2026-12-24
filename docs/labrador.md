@@ -76,19 +76,22 @@ at most $`q^{-d/2}`$ per attempt.
 
 ## Arithmetic and sampling
 
-- **Ring.** Canonical `u64` coefficients. Products go through the negacyclic NTTs of
-  `math::ntt` over two or three of the 62-bit primes of `params::moduli::NTT_PRIMES`, in
-  Montgomery form, and back through the exact CRT of the crate, with enough primes that
-  $`2^{32}`$ accumulated products of centred operands reconstruct exactly. Where the IFMA
-  kernels run, the ring takes instead the fewest of the four 51-bit primes of `IFMA_PRIMES` that
-  meet the same bound, and the CRT gives the same coefficients. This arithmetic is separate from
-  the 256-bit arithmetic of the LNP22 proofs, which it does not change.
-- **SIMD and threads.** With the feature `simd` (on by default), kernels chosen at run time on
-  x86-64 do the ring's arithmetic (AVX-512F and AVX-512DQ, its transforms and products with
-  AVX-512 IFMA) and the projection with its column sums (AVX-512BW, VL and VBMI), with the
-  outputs of the scalar code, which runs everywhere else. With the feature `parallel`, the
-  projection, the aggregations and the checks of the statement's constraints run block by block
-  on rayon's threads, with the same outputs.
+- **Ring.** Canonical `u64` coefficients. Products go through negacyclic NTTs over the integers
+  modulo a few primes and back through an exact CRT, over as few primes as let a sum of 64
+  products of centred operands reconstruct exactly. A longer sum moves its value out when it is
+  full, and goes on. The coefficients do not depend on the primes, which are in no transcript, and
+  a ring takes the first of three kinds that the processor runs: with the feature `simd` the four
+  51-bit primes of `IFMA_PRIMES`, for AVX-512 IFMA, and the primes just below $`2^{31}/3`$ of
+  `simd::ntt32`, for AVX2 and NEON in lanes of 32 bits, and everywhere the 62-bit primes of
+  `params::moduli::NTT_PRIMES` with the NTTs of `math::ntt` in Montgomery form. This arithmetic
+  is separate from that of the LNP22 proofs (`math::Ring`), which it does not change.
+- **SIMD and threads.** With the feature `simd` (on by default) the kernels are chosen at run
+  time: the ring's products as above, its operations by coefficient with AVX-512F and AVX-512DQ,
+  and the projection with AVX-512BW. The projection elsewhere and the column sums of the
+  aggregated constraints are integer loops in safe code, which the compiler vectorizes, on x86-64
+  also for AVX2 where the processor has it. The outputs are those of the scalar code, which runs
+  everywhere else. With the feature `parallel`, the projection, the aggregations and the checks of
+  the statement's constraints run block by block on rayon's threads, with the same outputs.
 - **Challenges.** The set of BS23 §2: 31 coefficients $`\pm1`$, 10 coefficients $`\pm2`$, at
   positions of a Fisher–Yates shuffle, with operator norm at most $`T=15`$. The operator norm is
   tested with the exact integer bound of LNP22 §2.7 that `rand::within_eta` implements, a
@@ -199,16 +202,17 @@ verification (Orthus), challenge sets for degrees 128 and 256, a constant-time p
 
 `cargo run --release --example labrador -- r n bound` proves random constraints on $`r`$
 vectors of $`n`$ polynomials with coefficients in $`[-\mathrm{bound},\mathrm{bound}]`$. With
-version 0.4.1 and its default features on an Apple M4, one thread, rustc 1.100.1, the least of
-three runs in each column at load average 3.7 to 4.6 (other processes ran), on 19 December 2026,
-for $`(r,n)`$ = (1, 64), (8, 512), (8, 2048) and (16, 4096) and bound 1:
+the default features, the kernels for NEON that follow version 0.4.1 included, on an Apple M4, one
+thread, rustc 1.100.1, the least of three runs in each column at load average 4.0 to 4.2 (other
+processes ran), on 24 December 2026, for $`(r,n)`$ = (1, 64), (8, 512), (8, 2048) and (16, 4096)
+and bound 1:
 
 | Witness (ternary coefficients) | Proof | Prove | Verify |
 |---:|---:|---:|---:|
-| 4,096 | 7,441 B | 4 ms | 3 ms |
-| 262,144 | 57,856 B | 112 ms | 56 ms |
-| 1,048,576 | 64,848 B | 448 ms | 204 ms |
-| 4,194,304 | 71,621 B | 1.59 s | 0.57 s |
+| 4,096 | 7,441 B | 2 ms | 1 ms |
+| 262,144 | 57,856 B | 60 ms | 32 ms |
+| 1,048,576 | 64,848 B | 225 ms | 111 ms |
+| 4,194,304 | 71,621 B | 0.79 s | 0.31 s |
 
 At 4,194,304 coefficients the proof has 5 levels of 3.9 to 4.4 KB (21,519 bytes) and a last
 witness of 50,102 bytes, which the variant of §5.6 would shrink. In the fixed-width code of

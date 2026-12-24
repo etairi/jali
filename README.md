@@ -63,9 +63,9 @@ jali = { version = "0.4", features = ["serde"] }
 ```
 
 The crate forbids `unsafe` code and has no C dependencies. The exception is the `simd` feature,
-on by default, on x86-64: its one module of kernels calls intrinsics and processor-specific
-functions in `unsafe` blocks, and the rest of the crate still denies `unsafe` code there. Without
-default features the crate compiles no `unsafe` code at all.
+on by default, on x86-64 and AArch64: its one module of kernels calls intrinsics and
+processor-specific functions in `unsafe` blocks, and the rest of the crate still denies `unsafe`
+code there. Without default features the crate compiles no `unsafe` code at all.
 
 ## Quick start
 
@@ -193,7 +193,7 @@ guarantee and status.
 ## Constant time
 
 The feature `constant-time` is off by default, because it costs time: on an Apple M4 it makes
-proofs 33 % to 58 % slower (the plain and the extractable proof of the example `extractable` and
+proofs 29 % to 58 % slower (the plain and the extractable proof of the example `extractable` and
 the example `possession`, Arm's DIT included). Turn it on wherever someone who must not learn
 the witness may measure how long the prover takes, as on a user's device or on a machine shared
 with others:
@@ -213,10 +213,10 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 | `serde` | Parameter sets from JSON (`TboxParams::from_json`) and export of statement requirements. Proofs always use the binary codec. |
 | `parallel` | Rayon parallelism inside proving and verifying. Outputs do not depend on the number of threads. |
 | `test-utils` | Capture and replay of sampler randomness, for tests only. |
-| `constant-time` | Off by default ([constant time](#constant-time)). The measures against timing side channels that cost time: the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from 128 bits of the uniform value in a fixed sequence of operations, the rejection tests compute their exponential in a fixed number of steps, products with secret polynomials take one path whatever their shape, the witness mapping chooses its path from public bounds, and the arithmetic's conditional subtractions are conditional moves on x86 and AArch64 and reductions use a reciprocal instead of a division. The provers and their parallel tasks run with Arm's DIT set, through side-channel-toolkit. Without it these run in variable time, with the same proofs. About twice the sampler's time, and 33 % to 58 % of a proof on an Apple M4 (`docs/security.md`). |
+| `constant-time` | Off by default ([constant time](#constant-time)). The measures against timing side channels that cost time: the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from 128 bits of the uniform value in a fixed sequence of operations, the rejection tests compute their exponential in a fixed number of steps, products with secret polynomials take one path whatever their shape, the witness mapping chooses its path from public bounds, and the arithmetic's conditional subtractions are conditional moves on x86 and AArch64 and reductions use a reciprocal instead of a division. The provers and their parallel tasks run with Arm's DIT set, through side-channel-toolkit. Without it these run in variable time, with the same proofs. About twice the sampler's time, and 29 % to 58 % of a proof on an Apple M4 (`docs/security.md`). |
 | `ctgrind` | Memcheck's constant-time check of the provers (`tests/ctgrind.rs`, run under Valgrind by `tools/ctgrind.sh`): the crate marks public what the protocols reveal by design (the challenges, the decisions of rejection sampling, the verdicts of checks, the commitments, first messages and accepted responses), so that the check fails on any other branch or memory address that depends on a witness or a seed. It passes with no report. Implies `constant-time`. Without Valgrind the marks do nothing. |
 | `zeroize` | On by default. The wiping of secrets that happens by itself: on drop (coefficients, residues and transforms, sponge and PRG states, sampler buffers, the AES key schedule through the `zeroize` features of `aes` and `ctr`) and of the scratch buffers of an operation. Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe either way. Without it proving is faster and leaves secrets in freed memory. |
-| `simd` | On by default. Kernels for x86-64 chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset: with AVX-512F and AVX-512DQ the NTT, the residues, lazy sums and CRT of the RNS products and LaBRADOR's ring arithmetic, with AVX-512 IFMA the transforms, products and CRT of every LaBRADOR ring and of the LNP22 rings that need no more primes below $`2^{51}`$ than primes of 62 bits (at most four), with AVX-512BW, VL and VBMI LaBRADOR's projection and its column sums, with BMI1 and BMI2 the Keccak permutation. They return the scalar code's outputs, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. |
+| `simd` | On by default. Kernels for x86-64 and AArch64, chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset. The products of the rings of the LNP22 proofs with moduli below 2<sup>126</sup> and of every LaBRADOR ring run in lanes of 32 bits, over primes below 2<sup>31</sup>/3, with AVX2 or NEON, and with AVX-512 IFMA over primes below 2<sup>51</sup> (in LNP22 rings where no more of these are needed than primes of 62 bits, at most four). Those of the larger rings, and LaBRADOR's operations by coefficient, run with AVX-512F and AVX-512DQ, LaBRADOR's projection with AVX-512BW or AVX2, its column sums with AVX2, and the Keccak permutation with BMI1 and BMI2. The outputs are those of the scalar code, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. |
 
 `simd` and `zeroize` are the default features. None of the features changes a proof.
 
@@ -296,6 +296,13 @@ In the extractable mode of version 0.2, over the same seeds, proving took 1.49 (
 1.30 (`kyber1024_d128`) and 1.31 (`demo_d64`) times the plain mode's retired instructions, and
 verifying 1.24, 1.18 and 1.24 times. Proving restarts a random number of times, so the prover's
 ratios move with the seeds.
+
+The kernels for AVX2 and NEON came after version 0.4.1. With them the four compiled statements of
+the table take 0.66 to 0.79 of the time of 0.4.1 to prove and 0.76 to 0.85 to verify on an Apple
+M4, and 0.45 to 0.58 and 0.58 to 0.67 on an AMD EPYC Milan, which has AVX2 and no AVX-512.
+LaBRADOR's proofs take 0.47 to 0.52 and 0.46 to 0.55 on the M4, and 0.16 to 0.21 and 0.20 to 0.26
+on the EPYC (one thread, the least of 6 to 12 runs, alternating with those of 0.4.1, rustc 1.100,
+24 December 2026, both machines under other load).
 
 ## Documentation
 

@@ -396,7 +396,8 @@ impl Projections {
 /// The 256 projections $`\sum_jr_{ij}v_j`$ of `values` by the rows $`r_i`$ of a block's
 /// matrix, exact (an overflow of `i128` is an error). Byte-aligned rows of values at most
 /// $`(2^{63}-1)/n`$ in magnitude, for $`n`$ columns, are summed in `i64` straight from the
-/// packed bytes, where no partial sum can overflow, the others by [`projections_checked`].
+/// packed bytes ([`signed_sums`]), where no partial sum can overflow, the others by
+/// [`projections_checked`].
 fn projections(matrices: &Projections, exact: bool, values: &[i128]) -> Result<Vec<i128>, Error> {
     let (matrix, cols) = matrices.block(exact);
     if values.len() != cols {
@@ -412,28 +413,52 @@ fn projections(matrices: &Projections, exact: bool, values: &[i128]) -> Result<V
         return projections_checked(matrices, exact, values);
     }
     let words = Secret::new(values.iter().map(|v| *v as i64).collect::<Vec<_>>());
-    let row_bytes = cols / 4;
-    // In parallel with the `parallel` feature, in order.
-    crate::par::try_map(256, |i| {
-        Ok(i128::from(signed_sum(
-            &matrix[i * row_bytes..(i + 1) * row_bytes],
-            &words,
-        )))
-    })
-}
-/// The sum of `values` with the entries of one packed row (four per byte, as
-/// [`crate::transcript::ternary_entry`] reads them), each entry's term selected by masks: the
-/// value where its first bit is set, minus the value where its second is.
-fn signed_sum(row: &[u8], values: &[i64]) -> i64 {
-    let mut sums = [0i64; 4];
-    for (byte, v) in row.iter().zip(values.as_chunks::<4>().0) {
-        for (k, (sum, x)) in sums.iter_mut().zip(v).enumerate() {
-            let plus = -i64::from((byte >> (2 * k)) & 1);
-            let minus = -i64::from((byte >> (2 * k + 1)) & 1);
-            *sum += (x & plus) - (x & minus);
+    // By parts of the columns, in parallel with the `parallel` feature.
+    const PART: usize = 2048;
+    let parts = crate::par::map(cols.div_ceil(PART), |part| {
+        signed_sums(matrix, &words, part * PART..cols.min((part + 1) * PART))
+    });
+    let mut out = vec![0i128; 256];
+    for part in &parts {
+        for (sum, x) in out.iter_mut().zip(part.iter()) {
+            *sum += i128::from(*x);
         }
     }
-    sums.iter().sum()
+    Ok(out)
+}
+/// The sums of the `values` of some columns with the entries of each packed row of `matrix` (four
+/// per byte, as [`crate::transcript::ternary_entry`] reads them), by tables: the 16 signed sums
+/// of two values that half a byte can ask for, for both halves of each byte of a block of
+/// columns, which every row then looks up. The matrix is public, so no address depends on a
+/// value.
+fn signed_sums(
+    matrix: &[u8],
+    values: &[i64],
+    columns: core::ops::Range<usize>,
+) -> Secret<Vec<i64>> {
+    /// The bytes of a row in one block: tables of 8 KiB.
+    const BLOCK: usize = 32;
+    let mut sums = Secret::new(vec![0i64; 256]);
+    let mut tables = Secret::new(vec![[[0i64; 16]; 2]; BLOCK]);
+    let bytes = columns.start / 4..columns.end / 4;
+    let (values, _) = values.as_chunks::<4>();
+    for start in bytes.clone().step_by(BLOCK) {
+        let block = start..bytes.end.min(start + BLOCK);
+        for (tables, [a, b, c, d]) in tables.iter_mut().zip(&values[block.clone()]) {
+            for (table, [x, y]) in tables.iter_mut().zip([[a, b], [c, d]]) {
+                let (x, y) = ([0, *x, -x, 0], [0, *y, -y, 0]);
+                for (i, sum) in table.iter_mut().enumerate() {
+                    *sum = x[i % 4] + y[i / 4];
+                }
+            }
+        }
+        for (sum, row) in sums.iter_mut().zip(matrix.chunks_exact(values.len())) {
+            for ([low, high], byte) in tables.iter().zip(&row[block.clone()]) {
+                *sum += low[usize::from(byte & 15)] + high[usize::from(byte >> 4)];
+            }
+        }
+    }
+    sums
 }
 /// [`projections`] row by row in checked `i128` arithmetic, for every width and magnitude.
 fn projections_checked(

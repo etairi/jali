@@ -115,7 +115,7 @@ impl Policy {
 
 /// $`\lambda=\lceil128/\lfloor\log_2q\rfloor\rceil`$: the number of aggregations with integer
 /// challenges, so that $`q^{-\lambda}\le2^{-128}`$.
-pub(crate) fn lambda(q: u64) -> usize {
+pub(crate) const fn lambda(q: u64) -> usize {
     128usize.div_ceil((63 - q.leading_zeros()) as usize)
 }
 

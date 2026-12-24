@@ -23,7 +23,7 @@
 use super::{
     decompose::{decompose, powers},
     params::{Layout, LevelParams, Shape, pair_index},
-    ring::{Rq, Sparse},
+    ring::{HatSums, Rq, Sparse},
     sample::{Matrix, purpose},
     statement::{Aggregate, Relation},
 };
@@ -89,23 +89,23 @@ impl Next {
         self.params.kappa + self.params.kappa1 + self.params.kappa2 + 3
     }
 
-    /// `acc[x] += w ⊙ entry` over the transforms of a public matrix's row of `cols` entries.
+    /// Adds `weight` times each entry of a public matrix's row to the sums `sums`, one for each
+    /// column.
     fn accumulate_row(
         &self,
         matrix: &mut Matrix,
         weight: &[u64],
-        acc: &mut [u64],
-        cols: usize,
+        sums: &mut HatSums,
+        columns: core::ops::Range<usize>,
     ) -> Result<(), Error> {
         let ring = &self.ring;
-        let (d, k) = (ring.degree(), ring.hat_len());
         let w = ring.ntt(weight);
-        let mut entry = vec![0u64; d];
-        let mut entry_hat = vec![0u64; k];
-        for x in 0..cols {
+        let mut entry = vec![0u64; ring.degree()];
+        let mut entry_hat = vec![0u64; ring.hat_len()];
+        for x in columns {
             matrix.next_poly(&mut entry)?;
             ring.ntt_into(&entry, &mut entry_hat);
-            ring.mac(&mut acc[x * k..(x + 1) * k], &w, &entry_hat);
+            ring.mac(sums, x, &w, &entry_hat);
         }
         Ok(())
     }
@@ -141,7 +141,7 @@ impl Relation for Next {
         if alpha.len() != self.k_total() || !gamma.is_empty() {
             return Err(Error::Dimension);
         }
-        let (d, k, q) = (ring.degree(), ring.hat_len(), ring.modulus());
+        let (d, q) = (ring.degree(), ring.modulus());
         let (kappa, k1, k2) = (p.kappa, p.kappa1, p.kappa2);
         let alpha_a = &alpha[..kappa];
         let alpha_b = &alpha[kappa..kappa + k1];
@@ -171,18 +171,20 @@ impl Relation for Next {
         let mut phi = vec![vec![0u64; n_next * d]; r_next];
 
         // The coefficient vector of z: sum_k alpha_k A_k + alpha_h phi_z.
-        let mut z_hat = vec![0u64; l.n * k];
+        let mut z_sums = ring.sums(l.n);
         let mut a = Matrix::new(ring, &self.pp_seed, purpose::MATRIX_A, self.level);
         for row in alpha_a {
-            self.accumulate_row(&mut a, row, &mut z_hat, l.n)?;
+            self.accumulate_row(&mut a, row, &mut z_sums, 0..l.n)?;
         }
         let wh = ring.ntt(alpha_h);
+        let mut hat = vec![0u64; ring.hat_len()];
         for (x, poly) in self.phi_z.chunks_exact(d).enumerate() {
-            ring.mac(&mut z_hat[x * k..(x + 1) * k], &wh, &ring.ntt(poly));
+            ring.ntt_into(poly, &mut hat);
+            ring.mac(&mut z_sums, x, &wh, &hat);
         }
         let mut poly = vec![0u64; d];
         for x in 0..l.n {
-            ring.intt_into(&mut z_hat[x * k..(x + 1) * k], &mut poly);
+            ring.finish_into(&mut z_sums, x, &mut poly);
             let (vector, pos) = slot(0, x, n_next);
             phi[vector][pos * d..(pos + 1) * d].copy_from_slice(&poly);
             ring.scale_assign(&mut poly, b);
@@ -191,18 +193,18 @@ impl Relation for Next {
 
         // The coefficient vector of v: the outer commitment rows, then the terms of the
         // amortization and garbage equations.
-        let mut v_hat = vec![0u64; l.m * k];
+        let mut v_sums = ring.sums(l.m);
         let mut bc = Matrix::new(ring, &self.pp_seed, purpose::MATRIX_B, self.level);
         for row in alpha_b {
-            self.accumulate_row(&mut bc, row, &mut v_hat[..l.off_h * k], l.off_h)?;
+            self.accumulate_row(&mut bc, row, &mut v_sums, 0..l.off_h)?;
         }
         let mut dm = Matrix::new(ring, &self.pp_seed, purpose::MATRIX_D, self.level);
         for row in alpha_d {
-            self.accumulate_row(&mut dm, row, &mut v_hat[l.off_h * k..], l.m - l.off_h)?;
+            self.accumulate_row(&mut dm, row, &mut v_sums, l.off_h..l.m)?;
         }
         let mut v_phi = vec![0u64; l.m * d];
-        for (h, o) in v_hat.chunks_exact_mut(k).zip(v_phi.chunks_exact_mut(d)) {
-            ring.intt_into(h, o);
+        for (y, o) in v_phi.chunks_exact_mut(d).enumerate() {
+            ring.finish_into(&mut v_sums, y, o);
         }
         let p1 = powers(ring, p.b1, p.t1);
         let p2 = powers(ring, p.b2, p.t2);
