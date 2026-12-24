@@ -3,7 +3,7 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
-## [Unreleased]
+## [0.4.3] - 2026-12-25
 
 The proofs and transcripts of LNP22 and LaBRADOR are those of 0.4.2.
 
@@ -26,6 +26,7 @@ The proofs and transcripts of LNP22 and LaBRADOR are those of 0.4.2.
 - The public AES stream encrypts its counter blocks in place, 256 at a time, with the same bytes.
 - Squeezing integers from a transcript allocates a buffer of the size asked for, not of 64 KiB,
   with the same bytes.
+- `serde` 1.0.230 and `pin-project-lite` 0.2.19 in `Cargo.lock`, in place of yanked versions.
 
 ## [0.4.2] - 2026-12-24
 

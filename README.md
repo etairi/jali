@@ -15,7 +15,7 @@ proofs of evaluation of about 110 KB, which is not zero knowledge either.
 
 ## Status
 
-Jali is research code, version 0.2.
+Jali is research code, version 0.4.
 
 - **Not audited.** No independent review of the code or of its parameters has taken place.
 - **Constant time on secrets, as far as checked, with the feature `constant-time`, which is off
