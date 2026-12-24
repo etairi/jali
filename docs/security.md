@@ -87,11 +87,12 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   bounds of this crate's parameter sets, at most 3476, are far below the limit. On an Apple M4 the
   `csel` path made the proofs of 0.4.1 6 % to 12 % slower than the plain comparisons, which
   compiled to `csel` there (the measure with the feature `constant-time`, below). The kernels for
-  NEON came after that run. In their assembly (rustc 1.100.1, for an Apple M4 and for AArch64
-  Linux, 2026-12-24) no coefficient reaches a general register, by a load or by a move from a
-  vector, so that no branch and no address depends on one, and the instructions that take
-  coefficients are among those whose time DIT makes independent of their data (by the list in a
-  mirror of Arm's description of the register, version 2026.09).
+  NEON came after that run, and the check passes with them as well (AArch64 Linux in CI, rustc
+  1.100.1, 2026-12-24). In their assembly (rustc 1.100.1, for an Apple M4 and for AArch64 Linux,
+  2026-12-24) no coefficient reaches a general register, by a load or by a move from a vector, so
+  that no branch and no address depends on one, and the instructions that take coefficients are
+  among those whose time DIT makes independent of their data (by the list in a mirror of Arm's
+  description of the register, version 2026.09).
 - **Zeroization is best effort.** Owned polynomial, transform, witness and random-state buffers
   are wiped on drop, and so are seeds, once received, and the keys derived from them, with the
   feature `zeroize` (on by default). Without it nothing is wiped by itself, and explicit calls of

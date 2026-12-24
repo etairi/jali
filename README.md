@@ -297,7 +297,7 @@ In the extractable mode of version 0.2, over the same seeds, proving took 1.49 (
 verifying 1.24, 1.18 and 1.24 times. Proving restarts a random number of times, so the prover's
 ratios move with the seeds.
 
-The kernels for AVX2 and NEON came after version 0.4.1. With them the four compiled statements of
+The kernels for AVX2 and NEON came with version 0.4.2. With them the four compiled statements of
 the table take 0.66 to 0.79 of the time of 0.4.1 to prove and 0.76 to 0.85 to verify on an Apple
 M4, and 0.45 to 0.58 and 0.58 to 0.67 on an AMD EPYC Milan, which has AVX2 and no AVX-512.
 LaBRADOR's proofs take 0.47 to 0.52 and 0.46 to 0.55 on the M4, and 0.16 to 0.21 and 0.20 to 0.26
