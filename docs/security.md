@@ -19,8 +19,8 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   that an uncompressed proof sends: the low part of the commitment, and the response to its
   randomness of an attempt that passed the rejection tests. Moduli of $`2^{64}`$ or more and the
   transcript were not audited line by line, beyond the run of the next item. A dudect screen of the sampler found no dependence
-  on the candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature all of
-  this runs in variable time.
+  on the candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature none of
+  this is claimed, and the work on secrets may take variable time.
 - **Checked under Memcheck.** `tests/ctgrind.rs` (feature `ctgrind`, run by `tools/ctgrind.sh`, a CI
   job on x86-64 and AArch64 Linux) proves two relations in the plain mode and one in both modes
   under Valgrind's Memcheck, one of them with the forms that the witness mapping writes in bits (a
@@ -122,10 +122,15 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   the example `possession` (medians of nine interleaved rounds at load 3.8 to 3.9, rustc 1.100.1,
   2026-11-30). In the same runs the feature of 0.4.0, with plain comparisons on AArch64, cost 19 %,
   34 % and 48 %, as it had in three earlier rounds (20 %, 35 % and 46 %), of which 4 to 5 points
-  were DIT and 2 to 5 the remainder that the reduction of a 256-bit value takes for every value. The
-  measures that cost nothing are on in every build: masks for the sign and the absolute values of a
-  candidate of the sampler, rejection tests that compare without a branch on a secret and decide
-  once, and the CRT reconstruction's comparison of every digit (no difference measured on the M4).
+  were DIT and 2 to 5 the remainder that the reduction of a 256-bit value takes for every value.
+
+  Without the feature the crate claims nothing about timing: computations on secrets may take
+  time that depends on them, and the Memcheck check covers only builds with the feature. Some
+  code has no branch on secrets in every build, at no measurable cost on the M4 (the sampler's
+  masks for the sign and the absolute values of a candidate, the rejection tests' single
+  decision, the CRT reconstruction's comparison of every digit), but no claim rests on it. What
+  remains without the feature is the security of the proofs against an adversary who sees only
+  the proofs, and, with the feature `zeroize`, the wiping of secrets.
 - **No `unsafe` code** (`#![forbid(unsafe_code)]`) and no C dependencies in the library, except
   with the `simd` feature (on by default) on x86-64, and `default-features = false` compiles
   none. There the module `simd` calls AVX-512 intrinsics, its loads and stores in `unsafe`

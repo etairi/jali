@@ -79,8 +79,16 @@ at most $`q^{-d/2}`$ per attempt.
 - **Ring.** Canonical `u64` coefficients. Products go through the negacyclic NTTs of
   `math::ntt` over two or three of the 62-bit primes of `params::moduli::NTT_PRIMES`, in
   Montgomery form, and back through the exact CRT of the crate, with enough primes that
-  $`2^{32}`$ accumulated products of centred operands reconstruct exactly. This arithmetic is
-  separate from the 256-bit arithmetic of the LNP22 proofs, which it does not change.
+  $`2^{32}`$ accumulated products of centred operands reconstruct exactly. Where the IFMA
+  kernels run, the ring takes instead the fewest of the four 51-bit primes of `IFMA_PRIMES` that
+  meet the same bound, and the CRT gives the same coefficients. This arithmetic is separate from
+  the 256-bit arithmetic of the LNP22 proofs, which it does not change.
+- **SIMD and threads.** With the feature `simd` (on by default), kernels chosen at run time on
+  x86-64 do the ring's arithmetic (AVX-512F and AVX-512DQ, its transforms and products with
+  AVX-512 IFMA) and the projection with its column sums (AVX-512BW, VL and VBMI), with the
+  outputs of the scalar code, which runs everywhere else. With the feature `parallel`, the
+  projection, the aggregations and the checks of the statement's constraints run block by block
+  on rayon's threads, with the same outputs.
 - **Challenges.** The set of BS23 §2: 31 coefficients $`\pm1`$, 10 coefficients $`\pm2`$, at
   positions of a Fisher–Yates shuffle, with operator norm at most $`T=15`$. The operator norm is
   tested with the exact integer bound of LNP22 §2.7 that `rand::within_eta` implements, a
@@ -163,7 +171,8 @@ checked, so that each witness has one encoding, and no byte may follow.
 - **Heuristics.** The projection lemma (BS23 Lemma 4.1) substitutes a normal distribution for
   the projection entries. The hardness estimate is a cost model. The completeness analysis is
   heuristic, which only affects how often the prover restarts.
-- **Variable time.** As in the rest of the crate.
+- **Variable time.** The feature `constant-time` does not cover LaBRADOR (`security.md`): its
+  prover runs in variable time in every build, and nothing is claimed about its timing.
 
 ## Departures from the paper
 
@@ -184,21 +193,22 @@ checked, so that each witness has one encoding, and no byte may follow.
 
 The last-level variant of BS23 §5.6, the R1CS reductions of §6, the compressed variant of
 Orthus §5.1 (LaBRADOS), the zero-knowledge composition of the Toolkit paper, sublinear
-verification (Orthus), challenge sets for degrees 128 and 256, parallelism and SIMD.
+verification (Orthus), challenge sets for degrees 128 and 256, a constant-time prover.
 
 ## Example and measurements
 
 `cargo run --release --example labrador -- r n bound` proves random constraints on $`r`$
-vectors of $`n`$ polynomials with coefficients in $`[-\mathrm{bound},\mathrm{bound}]`$. On an
-Apple M4, one thread, the fastest of three runs at load average 12.6 to 15.3 (other processes
-ran), on 16 November 2026, for $`(r,n)`$ = (1, 64), (8, 512), (8, 2048) and (16, 4096):
+vectors of $`n`$ polynomials with coefficients in $`[-\mathrm{bound},\mathrm{bound}]`$. With
+version 0.4.1 and its default features on an Apple M4, one thread, rustc 1.100.1, the least of
+three runs in each column at load average 3.7 to 4.6 (other processes ran), on 19 December 2026,
+for $`(r,n)`$ = (1, 64), (8, 512), (8, 2048) and (16, 4096) and bound 1:
 
 | Witness (ternary coefficients) | Proof | Prove | Verify |
 |---:|---:|---:|---:|
-| 4,096 | 7,441 B | 10 ms | 4 ms |
-| 262,144 | 57,856 B | 521 ms | 170 ms |
-| 1,048,576 | 64,848 B | 1.71 s | 0.70 s |
-| 4,194,304 | 71,621 B | 5.07 s | 1.79 s |
+| 4,096 | 7,441 B | 4 ms | 3 ms |
+| 262,144 | 57,856 B | 112 ms | 56 ms |
+| 1,048,576 | 64,848 B | 448 ms | 204 ms |
+| 4,194,304 | 71,621 B | 1.59 s | 0.57 s |
 
 At 4,194,304 coefficients the proof has 5 levels of 3.9 to 4.4 KB (21,519 bytes) and a last
 witness of 50,102 bytes, which the variant of §5.6 would shrink. In the fixed-width code of

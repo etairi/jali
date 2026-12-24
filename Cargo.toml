@@ -66,12 +66,13 @@ postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 [features]
 default = ["simd", "zeroize"]
 # Off by default, since it costs time: turn it on wherever someone who must not learn the
-# witness may time the prover (README, "Constant time"). The measures against timing side
-# channels that cost time: the constant-time Gaussian sampler (a scan of the whole table, the
-# Bernoulli test with a fixed amount of work), the constant-time exponential of the rejection
-# tests, the arithmetic's conditional moves and reciprocal reductions, and Arm's DIT around the
-# provers. Without it these run in variable time, with the same proofs. The measures that cost
-# nothing are not behind it.
+# witness may time the prover (README, "Constant time"). With it the LNP22 provers run in
+# constant time on secrets, as far as checked (docs/security.md, LaBRADOR is not covered): the
+# constant-time Gaussian sampler (a scan of the whole table, the Bernoulli test with a fixed
+# amount of work), the constant-time exponential of the rejection tests, the arithmetic's
+# conditional moves and reciprocal reductions, and Arm's DIT around the provers. Without it
+# computations on secrets may take time that depends on them, and the crate claims nothing about
+# timing. The proofs are the same either way.
 constant-time = ["dep:side-channel-toolkit"]
 # Memcheck's constant-time check: Valgrind client requests that mark what the protocols reveal
 # by design as defined (`src/ct.rs`: the challenges, the decisions of rejection sampling, the
