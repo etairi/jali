@@ -21,6 +21,12 @@ The proofs and transcripts are those of 0.4.4.
   interface of its own: `rokoko::Prover::commit`, `Prover::prove`, `rokoko::verify`,
   `Commitment`, `Committed`, `Proof`, `Element` and `COEFFICIENT_BOUND` are no longer public.
   `Prover::prove_ccs`, `verify_ccs` and their proofs are unchanged.
+- `keccak` 0.2.4, up from 0.2.2: where Jali's BMI kernel for the Keccak permutation does not run
+  (without the `simd` feature, with `JALI_SCALAR`, or on a processor without BMI2), the crate
+  now chooses BMI1 and BMI2 or AVX-512 on x86-64 instead of portable code. Jali's kernel stays,
+  since it takes about 4 % less time than the crate's on an AMD EPYC Milan. On an Apple M4, where
+  both versions use the SHA3 instructions, 0.2.4 permutes in 129.2 ns and 0.2.2 in 128.2 ns. The
+  bytes are the same.
 - The proof systems are features, on by default: `lnp` for LNP22 and its statement compiler (the
   modules `abdlop`, `dcompress`, `lin`, `lnp`, `params`, `quad`, `quad_eval`, `quad_many`,
   `statement`, `tbox` and `codec::proof`), `labrador` and `rokoko`. A dependent with

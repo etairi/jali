@@ -25,7 +25,7 @@ include = [
 # `zeroize` turns it on. `aes` 0.9.4 or later: 0.9.3 takes twice as long on AArch64.
 aes = "0.9.4"
 ctr = "0.10"
-keccak = "0.2"
+keccak = "0.2.4"
 # Conditional moves the compiler cannot turn into branches (module `ct`, feature `constant-time`).
 cmov = "0.5.4"
 # 0.7.10 or later: 0.7.0 to 0.7.8 are yanked, and 0.7.6 fixed carry and timing bugs.
