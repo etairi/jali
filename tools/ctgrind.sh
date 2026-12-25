@@ -4,7 +4,7 @@
 # (exit status 1).
 #
 #   tools/ctgrind.sh                                                    # with the SIMD kernels
-#   tools/ctgrind.sh --no-default-features --features ctgrind,serde,zeroize   # portable code
+#   tools/ctgrind.sh --no-default-features --features ctgrind,serde,zeroize,lnp   # portable code
 set -eu
 [ $# -gt 0 ] || set -- --features ctgrind,serde
 # without colors, which would split the line that names the binary (CI sets CARGO_TERM_COLOR)

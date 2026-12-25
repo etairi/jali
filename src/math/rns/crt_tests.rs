@@ -5,12 +5,12 @@
 //! primes; and the native residues against a reference formula.
 use super::*;
 use crate::{
+    math::moduli::NTT_PRIMES,
     math::{
         int::Divisor64,
         mod128::Mod128,
         ring::{SmallCrt, WideCrt},
     },
-    params::moduli::NTT_PRIMES,
 };
 use crypto_bigint::NonZero;
 use num_bigint::BigUint;

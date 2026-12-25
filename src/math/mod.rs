@@ -4,6 +4,7 @@ mod containers;
 pub mod int;
 pub mod iso;
 pub(crate) mod mod128;
+pub mod moduli;
 #[cfg(not(all(
     feature = "simd",
     any(

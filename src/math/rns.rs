@@ -9,7 +9,7 @@ use super::{
     ntt::mul_mod,
     ring::{Basis, Crt},
 };
-use crate::{Error, math::int, params::moduli::NADDS};
+use crate::{Error, math::int, math::moduli::NADDS};
 #[cfg(test)]
 use crypto_bigint::{U64, U256, Uint};
 use std::sync::Arc;

@@ -3,6 +3,7 @@
 //! $`2^{256}-435`$ on both sides of every native-arithmetic boundary ($`2^{62}`$, $`2^{63}`$,
 //! $`2^{64}`$, $`2^{128}`$): random and boundary operands, round trips, and 128 accumulated
 //! products of extreme centred values, the CRT capacity, with the 129th refused.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     math::{Poly, Ring, U256},

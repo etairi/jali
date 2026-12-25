@@ -10,6 +10,7 @@
 //! a value beyond $`\beta`$, which a [`Norm::Linf`] variable admits up to the extraction bound
 //! (`tests/linf.rs`), has no binary encoding and the prover refuses it. Parameters come from the
 //! test port of the parameter tool (`common::params`).
+#![cfg(feature = "lnp")]
 use jali::{
     Error, lin,
     lnp::Prover,

@@ -64,10 +64,17 @@ criterion = "0.8"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 
 [features]
-default = ["simd", "zeroize"]
+default = ["simd", "zeroize", "lnp", "labrador", "rokoko"]
+# The proof systems, on by default. Each compiles its own modules on the shared arithmetic,
+# sampling and transcript, so that a dependent with `default-features = false` names the ones it
+# uses: `lnp` for LNP22 with its statement compiler (modules abdlop, lin, lnp, params, quad,
+# quad_eval, quad_many, statement, tbox, dcompress and codec::proof), `labrador` and `rokoko`.
+lnp = []
+labrador = []
+rokoko = []
 # Off by default, since it costs time: turn it on wherever someone who must not learn the
 # witness may time the prover (README, "Constant time"). With it the LNP22 provers run in
-# constant time on secrets, as far as checked (docs/security.md, LaBRADOR is not covered): the
+# constant time on secrets, as far as checked (docs/security.md, LaBRADOR and RoKoko are not covered): the
 # constant-time Gaussian sampler (a scan of the whole table, the Bernoulli test with a fixed
 # amount of work), the constant-time exponential of the rejection tests, the arithmetic's
 # conditional moves and reciprocal reductions, and Arm's DIT around the provers. Without it
@@ -96,14 +103,24 @@ simd = []
 [[bench]]
 name = "arithmetic"
 harness = false
+required-features = ["lnp"]
 
 [[bench]]
 name = "protocols"
 harness = false
+required-features = ["lnp"]
 
 [[example]]
 name = "possession"
-required-features = ["serde"]
+required-features = ["serde", "lnp"]
+
+[[example]]
+name = "extractable"
+required-features = ["lnp"]
+
+[[example]]
+name = "labrador"
+required-features = ["labrador"]
 
 [package.metadata.docs.rs]
 features = ["serde"]

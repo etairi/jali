@@ -1,3 +1,4 @@
+#![cfg(feature = "lnp")]
 use crypto_bigint::{I256, U256, U1024};
 use jali::{
     Error,

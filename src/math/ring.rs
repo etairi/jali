@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Error,
-    params::moduli::{NADDS, NTT_PRIMES},
+    math::moduli::{NADDS, NTT_PRIMES},
 };
 #[cfg(test)]
 use crypto_bigint::Uint;

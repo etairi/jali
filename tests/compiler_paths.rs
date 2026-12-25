@@ -3,6 +3,7 @@
 //! the refusals of the statement builder, the compiler and the witness map, and the size
 //! estimate at a small $`\gamma`$. Parameters come from the test port of the parameter tool
 //! (`common::params`); each test fixes its seeds.
+#![cfg(feature = "lnp")]
 use jali::{
     Error, lin,
     math::{Poly, PolyMat, PolyVec, Ring, U256, iso},

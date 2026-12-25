@@ -8,6 +8,7 @@
 //! clauses and in the approximate range proof, which proves at both proof degrees; the witness
 //! map refuses a coefficient outside the subring. Parameters come from the test port of the
 //! parameter tool (`common::params`).
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     math::{Poly, PolyVec, Ring, U256, iso},

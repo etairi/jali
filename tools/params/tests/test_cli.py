@@ -213,7 +213,7 @@ class Subcommands(unittest.TestCase):
 class Moduli(unittest.TestCase):
     def test_default_output_and_rust_table(self):
         rust = [[int(a), int(b)] for a, b in
-                re.findall(r"\((\d+), (\d+)\)", common.read("src/params/moduli.rs"))]
+                re.findall(r"\((\d+), (\d+)\)", common.read("src/math/moduli.rs"))]
         base = subprocess.run([sys.executable, str(common.TOOL / "moduli.py")],
                               capture_output=True, text=True)
         self.assertEqual(json.loads(base.stdout), rust[:4])

@@ -12,12 +12,12 @@
 //! separate from the 256-bit arithmetic of the LNP22 proofs, which it does not change.
 use crate::{
     Error,
+    math::moduli::NTT_PRIMES,
     math::{
         Backend, Lanes, SmallCrt, U256,
         int::is_prime,
         ntt::{NttPlan, add_mod, mul_mod, pow_mod, shoup, shoup_mul, sub_mod},
     },
-    params::moduli::NTT_PRIMES,
     wipe::Secret,
 };
 use std::sync::Arc;

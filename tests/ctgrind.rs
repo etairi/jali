@@ -6,6 +6,7 @@
 //! words), `examples/extractable.rs` (both modes), one of `tests/placement.rs` with the forms
 //! that the witness mapping writes in digits (plain mode) and one with a large approximate bound
 //! (plain mode). Outside Valgrind the test only runs the operations.
+#![cfg(feature = "lnp")]
 #![cfg(feature = "ctgrind")]
 
 use jali::{

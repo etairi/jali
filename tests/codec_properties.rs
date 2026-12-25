@@ -3,6 +3,7 @@
 //! verification, and parameter JSON either loads and round-trips or is refused. The generators
 //! use fixed seeds and no failure files, so every run checks the same cases; a failure prints
 //! its minimal input.
+#![cfg(feature = "lnp")]
 use jali::{
     abdlop::{Abdlop, Commitment},
     codec::{BitReader, BitWriter},

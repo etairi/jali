@@ -469,7 +469,7 @@ impl QuadEq {
     /// [`QuadEq::add_scaled_assign`] of each pair in turn gives a zero equation: every key of
     /// any equation, explicit zeros included. Each weight is classified once and, if general,
     /// transformed once, and each key's general products are summed transformed and reduced
-    /// once per [`NADDS`](crate::params::moduli::NADDS) products instead of once each.
+    /// once per [`NADDS`](crate::math::moduli::NADDS) products instead of once each.
     pub(crate) fn combination(
         ring: &Arc<Ring>,
         dim: usize,

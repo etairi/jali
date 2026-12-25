@@ -473,7 +473,7 @@ fn combinations_equal_the_folds_they_replace() {
     // More general products on one key than an accumulator holds before it reduces.
     let mut rng = Rng(14);
     for ring in rings().into_iter().take(4) {
-        let count = crate::params::moduli::NADDS + 12;
+        let count = crate::math::moduli::NADDS + 12;
         let dense = |rng: &mut Rng| loop {
             let p = rng.poly(&ring);
             if Shape::of(&p) == Shape::General {

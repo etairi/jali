@@ -246,6 +246,9 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 
 | Feature | Purpose |
 | --- | --- |
+| `lnp` | On by default. LNP22 and its statement compiler: the modules `abdlop`, `dcompress`, `lin`, `lnp`, `params`, `quad`, `quad_eval`, `quad_many`, `statement`, `tbox` and `codec::proof`. |
+| `labrador` | On by default. The module `labrador`. |
+| `rokoko` | On by default. The module `rokoko`. |
 | `serde` | Parameter sets from JSON (`TboxParams::from_json`) and export of statement requirements. Proofs always use the binary codec. |
 | `parallel` | Rayon parallelism inside proving and verifying. Outputs do not depend on the number of threads. |
 | `test-utils` | Capture and replay of sampler randomness, for tests only. |
@@ -253,6 +256,10 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 | `ctgrind` | Memcheck's constant-time check of the provers (`tests/ctgrind.rs`, run under Valgrind by `tools/ctgrind.sh`): the crate marks public what the protocols reveal by design (the challenges, the decisions of rejection sampling, the verdicts of checks, the commitments, first messages and accepted responses), so that the check fails on any other branch or memory address that depends on a witness or a seed. It passes with no report. Implies `constant-time`. Without Valgrind the marks do nothing. |
 | `zeroize` | On by default. The wiping of secrets that happens by itself: on drop (coefficients, residues and transforms, sponge and PRG states, sampler buffers, the AES key schedule through the `zeroize` features of `aes` and `ctr`) and of the scratch buffers of an operation. Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe either way. Without it proving is faster and leaves secrets in freed memory. |
 | `simd` | On by default. Kernels for x86-64 and AArch64, chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset. The products of the rings of the LNP22 proofs with moduli below 2<sup>126</sup> and of every LaBRADOR ring run in lanes of 32 bits, over primes below 2<sup>31</sup>/3, with AVX2 or NEON, and with AVX-512 IFMA over primes below 2<sup>51</sup> (in LNP22 rings where no more of these are needed than primes of 62 bits, at most four). Those of the larger rings, and LaBRADOR's operations by coefficient, run with AVX-512F and AVX-512DQ, LaBRADOR's projection with AVX-512BW or AVX2, its column sums with AVX2, and the Keccak permutation with BMI1 and BMI2. The outputs are those of the scalar code, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. RoKoko's transforms, products, sums of products and folds run with AVX-512 IFMA, and its projections with AVX-512F or NEON. |
+
+Each proof system compiles only its own modules on the shared arithmetic, sampling and transcript.
+A dependent that turns off the default features names the systems it uses, for example
+`default-features = false, features = ["lnp", "simd"]` for LNP22 alone with the kernels.
 
 `simd` and `zeroize` are the default features. None of the features changes a proof.
 

@@ -25,6 +25,7 @@
 //! modulus is about $`2^{41.1}`$. The moduli are toys ($`q=13`$, $`\gamma=3`$, $`p=4`$), and
 //! parameters come from the test port of the parameter tool with synthetic MLWE metadata. The
 //! proofs take minutes and are ignored in ordinary runs; `CONTRIBUTING.md` gives the command.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     abdlop::Abdlop,

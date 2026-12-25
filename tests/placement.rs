@@ -6,6 +6,7 @@
 //! moduli, while their norms are still enforced; parameters for one placement do not compile
 //! the other; and moving a block with a large bound shrinks the proof. Parameters come from the
 //! test port of the parameter tool (`common::params`); each test fixes its seeds.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     lin::{self, Block},

@@ -17,7 +17,7 @@ from the repository root.
 | `params/jali_params/` | Its modules: hardness estimates, modulus and placement search, request decoding, the emulation of the Rust checks |
 | `params/sets/` | Requests, parameter sets, reports and cross-checks of the shipped sets |
 | `params/rust_reference.py` | Records what the crate's checks decide, for the tool's tests |
-| `params/moduli.py` | The 62-bit NTT primes of `src/params/moduli.rs` |
+| `params/moduli.py` | The 62-bit NTT primes of `src/math/moduli.rs` |
 | `params/tests/` | The tool's tests (standard-library `unittest`) and their recorded data |
 | `kat/generate.py` | Independent known-answer vectors of the primitives, `kat/primitives.json`, the challenges within $`\eta`$ included |
 | `kat/half_gaussian_cdf.py` | The 256-bit tables of the base Gaussians (widths 3.1 and 1.55) of `src/rand/cdf.rs`, from their definition; `--digest` prints the digest that `cargo test` pins |
@@ -184,7 +184,7 @@ python3 $p/lnp_params.py $p/toy-d64.request.json $p/toy-d64.report.json --output
 # The known-answer vectors (compare with kat/primitives.json) and the base Gaussian tables.
 python3 tools/kat/generate.py --output primitives.json
 python3 tools/kat/half_gaussian_cdf.py --check
-# The NTT primes of src/params/moduli.rs, as JSON.
+# The NTT primes of src/math/moduli.rs, as JSON.
 python3 $p/moduli.py --count 9
 ```
 

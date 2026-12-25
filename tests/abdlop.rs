@@ -1,3 +1,4 @@
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     abdlop::Abdlop,

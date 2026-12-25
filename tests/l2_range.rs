@@ -12,6 +12,7 @@
 //! plain bound proves, has no binary $`y`$ that satisfies the compiled equations, so that the
 //! prover refuses it with the witness map bypassed. Parameters come from the test port of the
 //! parameter tool (`common::params`); each test fixes its seeds.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     abdlop::Abdlop,

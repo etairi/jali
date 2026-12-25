@@ -9,6 +9,7 @@
 //! carries. Parameters come from the test port of the parameter tool (`common::params`); the
 //! soundness of a false clause against a prover that skips its witness check is in
 //! `src/tbox/lifting_soundness_tests.rs`.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     math::{Poly, Ring, U256, iso},

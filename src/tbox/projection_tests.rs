@@ -169,7 +169,7 @@ fn prepared_rows_equal_the_sums_of_scaled_forms() {
 
 #[test]
 fn columns_with_more_than_nadds_general_terms_are_reduced_in_time() {
-    use crate::params::moduli::NADDS;
+    use crate::math::moduli::NADDS;
     for ring in rings() {
         let dim = 8;
         let half = ring.half;

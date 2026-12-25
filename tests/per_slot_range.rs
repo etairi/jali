@@ -7,6 +7,7 @@
 //! $`\sigma_4`$ is never wider than the default rule's and keeps the prover's rejection constant
 //! at 2; the sets compile, prove and verify. Parameters come from the test port of the
 //! parameter tool (`common::params`).
+#![cfg(feature = "lnp")]
 use jali::{
     math::{Poly, Ring, U256},
     params::{TboxParams, range_rejection_constant},

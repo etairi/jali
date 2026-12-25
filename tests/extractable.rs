@@ -1,5 +1,6 @@
 //! The straight-line extractable mode through the public API: the prover and verifier of
 //! `lnp`, the strict wire format, and the extraction set's checks and JSON form.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     lnp::{AffineBlock, L2Block, Prover, Statement, Verifier},

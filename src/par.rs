@@ -11,7 +11,8 @@ use crate::wipe::Secret;
 use crate::{Error, rand::ByteStream};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(test)]
+// The tests derive coins as the opening proof does.
+#[cfg(all(test, feature = "lnp"))]
 mod tests;
 
 /// `(0..n).map(f).collect()`: every item, in index order; in parallel if `n >= min`.

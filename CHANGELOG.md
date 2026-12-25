@@ -3,6 +3,21 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
+## [Unreleased]
+
+The proofs and transcripts are those of 0.4.4.
+
+### Changed
+
+- The proof systems are features, on by default: `lnp` for LNP22 and its statement compiler (the
+  modules `abdlop`, `dcompress`, `lin`, `lnp`, `params`, `quad`, `quad_eval`, `quad_many`,
+  `statement`, `tbox` and `codec::proof`), `labrador` and `rokoko`. A dependent with
+  `default-features = false` compiles only the systems it names, so it must now name those it
+  uses: a breaking change for such dependents.
+- The moduli of the transforms moved to `math::moduli`, which LaBRADOR shares, and
+  `params::moduli` re-exports them.
+- CI checks each proof system alone, with and without the kernels, and none of them.
+
 ## [0.4.4] - 2026-12-25
 
 The proofs and transcripts of LNP22, LaBRADOR and RoKoko's evaluation proofs are those of 0.4.3.

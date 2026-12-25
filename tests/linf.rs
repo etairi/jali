@@ -8,6 +8,7 @@
 //! and the range condition use $`E`$, exactly at their boundaries, and the requirements export
 //! what a parameter tool needs to reproduce both. Parameters come from the test port of the
 //! parameter tool (`common::params`); each test fixes its seeds.
+#![cfg(feature = "lnp")]
 use jali::{
     Error, lin,
     lnp::{Prover, Verifier},

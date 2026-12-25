@@ -1,6 +1,7 @@
 //! Public parameter validation and derivation.
 mod extraction;
-pub mod moduli;
+/// The moduli of the transforms, shared with the rest of the crate: [`crate::math::moduli`].
+pub use crate::math::moduli;
 
 pub use extraction::{ExtractionParams, OracleModel};
 

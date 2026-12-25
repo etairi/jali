@@ -1107,7 +1107,7 @@ fn projection(
 /// The forms of a range block prepared for its 256 projection rows: each coefficient is
 /// classified once and, if general, transformed once, and the coefficients are grouped by key.
 /// A row then transforms each $`\sigma(r_j)`$ at most once and reduces each key's sum of
-/// general products once per [`NADDS`](crate::params::moduli::NADDS) products; the scalar and
+/// general products once per [`NADDS`](crate::math::moduli::NADDS) products; the scalar and
 /// monomial ones are taken in the coefficient domain. The keys and values are those of
 /// [`projection`].
 struct Prepared {

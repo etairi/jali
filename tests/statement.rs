@@ -1,3 +1,4 @@
+#![cfg(feature = "lnp")]
 use jali::{
     Error, lin,
     math::{Poly, PolyMat, PolyVec, Ring, U256},

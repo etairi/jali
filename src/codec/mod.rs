@@ -5,6 +5,7 @@
 //! noncanonical padding and trailing data, but no proof uses them since version 0.2.
 mod bits;
 pub(crate) mod fields;
+#[cfg(feature = "lnp")]
 pub mod proof;
 mod segments;
 pub use bits::{BitReader, BitWriter};

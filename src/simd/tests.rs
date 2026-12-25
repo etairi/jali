@@ -2,8 +2,8 @@
 //! 1024, random residues and the edges 0 and p - 1, forward, inverse and one after the other.
 //! On a processor without AVX-512 the test says so and passes, the scalar code being the only
 //! code that runs there.
+use crate::math::moduli::NTT_PRIMES;
 use crate::math::ntt::{NttPlan, pow_mod};
-use crate::params::moduli::NTT_PRIMES;
 
 struct Rng(u64);
 impl Rng {

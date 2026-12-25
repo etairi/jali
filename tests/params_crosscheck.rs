@@ -6,6 +6,7 @@
 //! polynomial per tag clause (`l` and `n_prime` 12 at degree 128 and 20 at degree 64, where the
 //! compiler packs the tag carries into 9 and 17); they cross-check the port and the tool, and
 //! no test compiles a statement with them.
+#![cfg(feature = "lnp")]
 #![cfg(feature = "serde")]
 use jali::{params::TboxParams, statement::Requirements};
 use serde_json::Value;

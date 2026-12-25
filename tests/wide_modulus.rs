@@ -6,6 +6,7 @@
 //! $`2^{100}+1533`$, whose $`q-1`$ has a 33-bit divisor made of primes below $`10^6`$, and
 //! $`2^{255}-19`$. Ring arithmetic does not need a prime, so even and composite moduli appear
 //! too.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     codec::{BitReader, BitWriter},

@@ -7,7 +7,7 @@
 //! [`Poly::mul`] and [`Poly::add`] are, so a sum computed this way is the canonical value that
 //! a fold of `add` and `mul` returns, in whatever order its terms come.
 use super::{Poly, PolyNtt, Ring, rns::LazySum};
-use crate::{Error, params::moduli::NADDS};
+use crate::{Error, math::moduli::NADDS};
 use crypto_bigint::U256;
 use std::sync::Arc;
 use zeroize::Zeroize;

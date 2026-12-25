@@ -1,6 +1,7 @@
 //! Parameter sets above $`2^{64}`$: the primality test, the checks on prime factors and
 //! Gaussian widths, and the JSON number rule. Prime lists and factorizations are from Sage
 //! (`is_prime(proof=True)`, `factor`); the composites were checked in Python.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     math::{U256, int::is_prime_u256},

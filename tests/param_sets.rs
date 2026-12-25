@@ -6,6 +6,7 @@
 //! worst case over public data, while the previous prime of its $`\gamma`$ class fails the
 //! lifting check there, and proves and verifies the reference data's seeded random instance,
 //! with the recorded proof length. `src/golden_tests.rs` pins their fingerprints.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     lin::{self, Block},

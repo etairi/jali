@@ -2,6 +2,7 @@
 //! proves in pools of 1, 2, 3, 4 and 8 threads, with the bytes of the pool of one thread (whose
 //! single thread runs the attempts and rows one at a time, as without the feature), and
 //! verifies in each pool. The possession proof also keeps its pinned fingerprint.
+#![cfg(feature = "lnp")]
 #![cfg(feature = "parallel")]
 use jali::{
     abdlop::Abdlop,

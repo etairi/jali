@@ -10,6 +10,7 @@
 //! exactly at its boundaries; and the requirements list the lifted moduli, in JSON only when
 //! needed. Parameters come from the test port of the parameter tool (`common::params`); each
 //! test fixes its seeds.
+#![cfg(feature = "lnp")]
 use jali::{
     Error,
     math::{Poly, Ring, U256, iso},

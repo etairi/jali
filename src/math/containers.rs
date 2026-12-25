@@ -4,7 +4,7 @@ use super::{
     terms::{Accumulator, Shape, Term, skips_zero},
 };
 use crate::wipe::Secret;
-use crate::{Error, params::moduli::NADDS};
+use crate::{Error, math::moduli::NADDS};
 use crypto_bigint::U256;
 use std::{
     collections::BTreeMap,
@@ -1190,5 +1190,5 @@ fn pair<'a, K: Ord + 'a>(
 
 #[cfg(test)]
 mod oracle_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "lnp"))]
 mod zero_tests;

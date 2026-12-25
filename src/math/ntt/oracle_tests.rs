@@ -3,7 +3,7 @@
 //! residues; the Montgomery form against the standard one; Shoup and Montgomery products against
 //! remainders, at the NTT primes and at primes just below $`2^{63}`$.
 use super::*;
-use crate::params::moduli::NTT_PRIMES;
+use crate::math::moduli::NTT_PRIMES;
 
 /// The reference plan: a remainder per product, the twiddles advanced
 /// by a product per butterfly, each stage's step and the inverse's constants recomputed.

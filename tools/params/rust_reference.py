@@ -61,7 +61,7 @@ PLATFORM = f"{platform.system()} {platform.machine()}"
 # Rust sources whose logic `rustcheck` emulates; their hashes go into the provenance.
 EMULATED = ["src/params/mod.rs", "src/statement.rs", "src/lin.rs", "src/lnp.rs", "src/abdlop.rs",
             "src/json.rs", "src/dcompress.rs", "src/math/int.rs", "src/math/ring.rs",
-            "src/params/moduli.rs", "src/rand/mod.rs"]
+            "src/math/moduli.rs", "src/rand/mod.rs"]
 SETS = {"kyber1024-d64": (3329, 2950), "kyber1024-d128": (3329, 2950),
         "demo": (4294962689, 2048)}
 BASE_FILES = {
