@@ -144,12 +144,25 @@ pub fn bmi() -> bool {
     })
 }
 
-/// Keccak-f[1600] on `state` when the BMI kernel runs: `true` if `state` is permuted, `false`
-/// (and `state` untouched) otherwise.
+/// Whether Jali's Keccak kernel runs: BMI1 and BMI2 (`bmi`) without AVX-512F and AVX-512VL,
+/// with which the `keccak` crate's AVX-512 permutation is the faster one (on an Intel Xeon
+/// Platinum 8581C 256 ns against 261 ns, while on an AMD EPYC Milan, without AVX-512, Jali's
+/// kernel takes about 4 % less time than the crate's BMI permutation). Decided once per process.
+fn keccak_kernel() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        bmi()
+            && !(std::is_x86_feature_detected!("avx512f")
+                && std::is_x86_feature_detected!("avx512vl"))
+    })
+}
+
+/// Keccak-f[1600] on `state` when Jali's kernel runs (`keccak_kernel`): `true` if `state` is
+/// permuted, `false` (and `state` untouched) otherwise.
 #[inline]
 #[doc(hidden)]
 pub fn keccak_f1600(state: &mut [u64; 25]) -> bool {
-    if bmi() {
+    if keccak_kernel() {
         // SAFETY: the processor has BMI1 and BMI2 (`bmi`), all the kernel needs.
         unsafe { keccak_bmi::f1600(state) };
         return true;

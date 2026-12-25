@@ -1,9 +1,11 @@
 //! SHAKE128 (FIPS 202) over the Keccak-f\[1600\] permutation that suits the processor: with the
 //! `simd` feature on x86-64 the permutation compiled for BMI1 and BMI2 where the processor has
-//! them (`crate::simd`), which takes about 4 % less time than the `keccak` crate's on an AMD EPYC
-//! Milan, and else the `keccak` crate's, which uses the SHA3 instructions on aarch64 and BMI1 and
-//! BMI2 or AVX-512 on x86-64 where present. Every choice computes the same permutation, so the
-//! output is SHAKE128's on every target, which the tests check against the `shake` crate.
+//! them and no AVX-512 (`crate::simd`), which takes about 4 % less time there than the `keccak`
+//! crate's (on an AMD EPYC Milan), and else the `keccak` crate's, which uses the SHA3
+//! instructions on aarch64 and AVX-512 or BMI1 and BMI2 on x86-64 where present (its AVX-512
+//! permutation takes about 2 % less time than Jali's kernel on an Intel Xeon Platinum 8581C).
+//! Every choice computes the same permutation, so the output is SHAKE128's on every target,
+//! which the tests check against the `shake` crate.
 //!
 //! Bytes go into and out of the lanes of the state directly, whole lanes where the position
 //! allows and the bytes of one lane at the ends, so that a context and a reader hold only the

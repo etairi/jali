@@ -53,6 +53,8 @@ fn avx512_transforms_equal_the_scalar_ones() {
     }
 }
 
+/// Jali's kernel wherever the processor has BMI1 and BMI2, also where AVX-512 makes the sponge
+/// use the `keccak` crate's permutation, and the sponge's choice, against the `keccak` crate.
 #[test]
 fn the_bmi_permutation_equals_the_keccak_crate() {
     if !super::bmi() {
@@ -67,10 +69,15 @@ fn the_bmi_permutation_equals_the_keccak_crate() {
             1 => u64::MAX,
             _ => rng.next(),
         });
-        let mut b = a;
+        let (mut b, mut c) = (a, a);
         keccak.with_f1600(|f| f(&mut a));
-        assert!(super::keccak_f1600(&mut b));
+        // SAFETY: the processor has BMI1 and BMI2 (`bmi`), all the kernel needs.
+        unsafe { super::keccak_bmi::f1600(&mut b) };
         assert_eq!(a, b, "case {case}");
+        if !super::keccak_f1600(&mut c) {
+            keccak.with_f1600(|f| f(&mut c));
+        }
+        assert_eq!(a, c, "case {case}");
     }
 }
 
