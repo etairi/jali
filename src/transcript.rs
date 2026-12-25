@@ -53,12 +53,16 @@ pub(crate) enum Protocol {
     Labrador,
     /// A RoKoko evaluation proof (`rokoko::prove`).
     Rokoko,
+    /// A RoKoko proof of a constraint system (`rokoko::Prover::prove_ccs`).
+    RokokoCcs,
+    /// The digest of a constraint system that such a proof absorbs.
+    RokokoCcsStatement,
 }
 
 impl Protocol {
     /// Every protocol, for the tests of the tags.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Toolbox,
         Self::ToolboxExtractable,
         Self::Opening,
@@ -67,6 +71,8 @@ impl Protocol {
         Self::Evaluation,
         Self::Labrador,
         Self::Rokoko,
+        Self::RokokoCcs,
+        Self::RokokoCcsStatement,
     ];
 
     /// The ASCII part of the tag: the crate, the transcript version `V02`, the argument, the
@@ -83,6 +89,8 @@ impl Protocol {
             Self::Evaluation => b"JALI-V02-LNP22-QUAD-EVAL-C1-SHAKE128",
             Self::Labrador => b"JALI-V02-LABRADOR-C1-SHAKE128",
             Self::Rokoko => b"JALI-V02-ROKOKO-C1-SHAKE128",
+            Self::RokokoCcs => b"JALI-V02-ROKOKO-CCS-C1-SHAKE128",
+            Self::RokokoCcsStatement => b"JALI-V02-ROKOKO-CCS-STATEMENT-C1-SHAKE128",
         }
     }
 }

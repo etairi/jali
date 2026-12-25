@@ -10,8 +10,9 @@ several moduli, ℓ<sub>∞</sub> bounds and subring variables. An optional stra
 extractable mode adds Katsumata's transform, so that an extractor holding a trapdoor recovers the
 witness from a single proof, without rewinding. A separate module implements LaBRADOR (Beullens
 and Seiler), a succinct proof system for dot-product constraints, which is not zero knowledge,
-and another the polynomial commitment of RoKoko (Klooß, Lai, Nguyen, Osadnik and Tucci), with
-proofs of evaluation of about 110 KB, which is not zero knowledge either.
+and another RoKoko (Klooß, Lai, Nguyen, Osadnik and Tucci): a polynomial commitment with proofs
+of evaluation of about 110 KB, and on it proofs of customizable constraint systems, which express
+any NP relation (R1CS, Plonkish, AIR), of about 114 KB. Neither is zero knowledge.
 
 ## Status
 
@@ -192,6 +193,37 @@ describe the construction and the [security
 notes](https://github.com/etairi/jali/blob/main/docs/security.md#straight-line-extraction) its
 guarantee and status.
 
+## Proofs of NP statements with RoKoko
+
+The module `rokoko` proves that a witness satisfies a customizable constraint system over
+Z<sub>q</sub>, q = 2<sup>50</sup> - 2687: matrices M<sub>j</sub> and terms (c<sub>i</sub>,
+S<sub>i</sub>) such that Σ<sub>i</sub> c<sub>i</sub> ∘<sub>j∈S<sub>i</sub></sub> M<sub>j</sub>z = 0
+for z = (1, x, w). R1CS, Plonkish and AIR constraints are instances, so any NP relation can be
+proven once arithmetized over Z<sub>q</sub>. The proof commits to the witness with RoKoko's
+polynomial commitment, a sumcheck front end reduces the statement to one evaluation of it, and
+the evaluation proof proves that evaluation. Proofs are about 114 KB, and the verifier's time
+is linear in the number of matrix entries. They are not zero knowledge.
+
+```rust
+use jali::{Error, rokoko::{Ccs, Prover, PublicParams, Size, verify_ccs}};
+
+fn main() -> Result<(), Error> {
+    // x^3 + x + 5 = y as an R1CS over z = (1, y, x, x^2, x^3).
+    let a = vec![(0, 2, 1), (1, 3, 1), (2, 4, 1), (2, 2, 1), (2, 0, 5)];
+    let b = vec![(0, 2, 1), (1, 2, 1), (2, 0, 1)];
+    let c = vec![(0, 3, 1), (1, 4, 1), (2, 1, 1)];
+    let ccs = Ccs::r1cs(3, 1, 3, a, b, c)?;
+    // The smallest set holds a witness of up to 2^20 entries.
+    let pp = PublicParams::new(Size::P22, &[7; 32])?;
+    let proof = Prover::new(&pp).prove_ccs(&ccs, &[35], &[3, 9, 27], b"example/ccs")?;
+    verify_ccs(&pp, &ccs, &[35], &proof, b"example/ccs")?;
+    Ok(())
+}
+```
+
+The [RoKoko notes](https://github.com/etairi/jali/blob/main/docs/rokoko.md#proofs-of-constraint-systems)
+describe the protocol, its encoding and its soundness.
+
 ## Constant time
 
 The feature `constant-time` is off by default, because it costs time: on an Apple M4 it makes
@@ -313,7 +345,9 @@ with AVX-512 IFMA (medians of three runs): committing takes 0.57 to 0.91 of its 
 it), verifying 0.94 to 1.15 (its time counting its decoding of the proof), with 38 to 61 % of its
 memory. On an Apple M4, from 2<sup>22</sup> to 2<sup>26</sup> coefficients: 0.59 to 0.63 to
 commit, 0.25 to 0.42 to prove and 0.31 to 0.34 to verify. One thread, alternating runs, 24
-December 2026.
+December 2026. A proof of an R1CS of 2<sup>20</sup> constraints at the smallest set took 0.40 to
+0.49 s to prove and 70 to 74 ms to verify on the M4, with 113,693 bytes (one thread, 25 December
+2026), the verifier's time mostly the evaluation of the system's 5.2 million entries.
 
 ## Documentation
 
@@ -343,6 +377,11 @@ docs.rs does.
 - M. Klooß, R. W. F. Lai, N. K. Nguyen, M. Osadnik and L. Tucci. RoKoko: Lattice-based Succinct
   Arguments, a Committed Refinement. Cryptology ePrint Archive, Paper 2026/575. (The `rokoko`
   module.)
+- S. Setty, J. Thaler and R. Wahby. Customizable Constraint Systems for Succinct Arguments.
+  Cryptology ePrint Archive, Paper 2023/552. (The constraint systems of `rokoko` and the front end
+  of their proofs.)
+- S. Setty. Spartan: Efficient and General-Purpose zkSNARKs without Trusted Setup. CRYPTO 2020.
+  Cryptology ePrint Archive, Paper 2019/550.
 - S. Katsumata. A New Simple Technique to Bootstrap Various Lattice Zero-Knowledge Proofs to QROM
   Secure NIZKs. CRYPTO 2021. Full version: Cryptology ePrint Archive, Paper 2021/927. (The
   extractable mode.)

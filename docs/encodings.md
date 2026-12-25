@@ -35,6 +35,9 @@ decodings below) and the hash suite:
 | several quadratic equations on their own (`quad_many`) | `JALI-V02-LNP22-QUAD-MANY-C1-SHAKE128` |
 | evaluation proof on its own (`quad_eval`) | `JALI-V02-LNP22-QUAD-EVAL-C1-SHAKE128` |
 | LaBRADOR (`labrador::prove`, its messages in `labrador.md`) | `JALI-V02-LABRADOR-C1-SHAKE128` |
+| RoKoko evaluation (`rokoko::Prover::prove`, its messages in `rokoko.md`) | `JALI-V02-ROKOKO-C1-SHAKE128` |
+| RoKoko constraint system (`rokoko::Prover::prove_ccs`, in `rokoko.md`) | `JALI-V02-ROKOKO-CCS-C1-SHAKE128` |
+| digest of a constraint system, which the proof above absorbs | `JALI-V02-ROKOKO-CCS-STATEMENT-C1-SHAKE128` |
 
 No ASCII tag is a prefix of another, and the context is length-prefixed, so distinct (argument,
 context) pairs give distinct tags, as FS draft §5.1 requires of composite tags. Nothing but the

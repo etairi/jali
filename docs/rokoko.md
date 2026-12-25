@@ -3,14 +3,17 @@
 The module `jali::rokoko` implements the polynomial commitment of RoKoko (Klooß, Lai, Nguyen,
 Osadnik and Tucci, "RoKoko: Lattice-based Succinct Arguments, a Committed Refinement", ePrint
 2026/575) with the parameter sets of the authors' implementation
-(`github.com/lattice-arguments/rokoko`, commit `b2a29ce`, called the reference below). The code is
-written from the paper and from notes on the reference's behaviour, not translated from it. This
-note describes the protocol as implemented, its transcript and encoding, its security notes, where
-it departs from the paper and the reference, and its measurements.
+(`github.com/lattice-arguments/rokoko`, commit `b2a29ce`, called the reference below), and on it
+proofs of customizable constraint systems, which express any NP relation
+([Proofs of constraint systems](#proofs-of-constraint-systems)). The code is written from the
+paper and from notes on the reference's behaviour, not translated from it. This note describes
+the protocols as implemented, their transcripts and encodings, their security notes, where they
+depart from the paper and the reference, and their measurements.
 
 **Not zero knowledge, and the commitment does not hide.** The paper claims neither. The
-commitment and the proof reveal information about the polynomial. Use them where the polynomial
-may leak, or under a zero-knowledge layer. The code runs in variable time.
+commitment and the proof reveal information about the polynomial, and a proof of a constraint
+system about its witness. Use them where these may leak, or under a zero-knowledge layer. The code
+runs in variable time.
 
 ## Relation
 
@@ -71,6 +74,89 @@ $`W`$ and its openings:
 
 The sumcheck's point is the next round's opening. The last round sends its witness in a Gaussian
 code and the verifier checks it directly: norms, the commitment, the opening and the projection.
+
+## Proofs of constraint systems
+
+`Prover::prove_ccs` proves that a witness satisfies a customizable constraint system (CCS, Setty,
+Thaler and Wahby, "Customizable constraint systems for succinct arguments", ePrint 2023/552), and
+`verify_ccs` checks the proof. A CCS over $`\mathbb Z_q`$ has matrices
+$`M_0,\dots,M_{t-1}\in\mathbb Z_q^{m\times n}`$ and terms $`(c_i,S_i)`$, a coefficient and a
+multiset of at most 16 matrix indices each. A public input $`x\in\mathbb Z_q^\ell`$ and a witness
+$`w`$ satisfy it if $`z=(1,x,w)`$ gives $`\sum_ic_i\bigcirc_{j\in S_i}M_jz=0`$, the products taken
+entry by entry. R1CS ($`Az\circ Bz=Cz`$, `Ccs::r1cs`), Plonkish and AIR constraints are instances,
+as the cited paper shows, so any NP relation can be proven after an arithmetization over
+$`\mathbb Z_q`$. The RoKoko paper sketches an R1CS SNARK from its functional-sumcheck relation (§1,
+with the verifier evaluating the multilinear extensions of the public matrices) and implements
+neither. This front end takes the polynomial-IOP route: the IOP of SuperSpartan (the cited paper,
+after Spartan, Setty, ePrint 2019/550) compiled with the evaluation proof above.
+
+**Packing.** The witness, padded with zeros to $`n_w=2^k`$ entries, at least 64 and $`\ell+1`$,
+is packed into $`E=n_w/64`$ ring elements: entry $`64e+j`$ is slot $`j`$ of element $`W_e`$. Each
+coefficient of $`W_e`$ is $`d_0+Bd_1`$ with $`B=2^{25}`$ and both digits below $`2^{25}`$ in
+magnitude. The committed polynomial holds the low digits of $`W_e`$ at element index $`e`$ and the
+high digits at $`E+e`$, zeros after, so a set holds a witness of up to $`32hw`$ entries:
+$`2^{20}`$ for `p-22` to $`2^{28}`$ for `p-30`. With $`z=(w,p)`$ for $`p=(1,x,0,\dots)`$ of
+length $`n_w`$ (the internal order of $`z`$), the multilinear extension of the witness at a point
+$`r`$ is read from the slots of one ring element:
+$`\widetilde w(r)=\sum_j\mathrm{eq}(r_{slot},j)\,\mathrm{slot}_j\bigl(\sum_e\mathrm{eq}(r_e,e)W_e\bigr)`$,
+with $`r_{slot}`$ the six coordinates of the low bits and $`r_e`$ the others. Field challenges lie
+in the diagonal copy of $`\mathbb F`$, which acts on every slot as a scalar. A sumcheck binds the
+most significant bit first.
+
+**Protocol.** After the statement, the prover and the verifier run:
+
+1. A sumcheck over the rows, padded to a power of two, of
+   $`\sum_x\mathrm{eq}(\tau,x)\sum_ic_i\prod_{j\in S_i}\widetilde{M_jz}(x)=0`$ for
+   $`\tau\in\mathbb F^{\log_2m}`$. The round polynomials have degree $`1+\max_i|S_i|`$. The prover
+   then sends $`v_j=\widetilde{M_jz}(r_x)`$, and the verifier checks the last round against them.
+2. A sumcheck over the columns of $`\sum_ya(y)\widetilde z(y)=\sum_j\gamma_jv_j`$ with
+   $`a=\sum_j\gamma_j\widetilde M_j(r_x,\cdot)`$, the bit that separates $`w`$ from $`p`$ first.
+   Degree 2.
+3. The prover sends $`T_1=\sum_e\mathrm{eq}(r_e,e)W_e`$. The verifier reads $`\widetilde w(r_y)`$
+   from its slots, evaluates $`\widetilde p`$ and $`a`$ at $`r_y`$ itself, in time linear in the
+   number of matrix entries, and checks the last round of step 2.
+4. The conjugate check. As $`q\equiv129\pmod{256}`$, $`X^q=-X`$ in $`\mathcal R_q`$, and
+   $`X\mapsto-X`$ acts on every slot as the Frobenius of $`\mathbb F`$ over $`\mathbb Z_q`$. A
+   packed element has its slots in $`\mathbb Z_q`$ exactly when this map fixes it, and then the
+   elements at the conjugate point $`\bar r_e`$ are $`\sigma(T_1)`$, the slot-wise conjugate. With
+   challenges $`\alpha\in\mathbb F`$ and $`\delta\in\mathbb F^{64}`$ and
+   $`\Phi_\delta(x)=\sum_j\delta_j\,\mathrm{slot}_j(x)`$, a third sumcheck (degree 2) reduces
+   $`\Phi_\delta\bigl(T_1+\alpha\,\sigma(T_1)\bigr)=\sum_e\bigl(\mathrm{eq}(r_e,e)+\alpha\,\mathrm{eq}(\bar r_e,e)\bigr)\Phi_\delta(W_e)`$
+   to the elements $`T^*`$ at one point $`r^*`$, which the prover sends.
+5. The evaluation proof of the committed polynomial at $`(r^*,B/(B+1),0,\dots)`$, the coordinate
+   of bit $`b`$ of the element index in place $`b`$, with the value $`T^*/(B+1)`$, under a context
+   of 32 bytes squeezed from this transcript.
+
+Without step 4 a prover could commit to slots outside $`\mathbb Z_q`$ and prove statements that
+hold only over $`\mathbb F`$: $`x^2=3`$ has no solution in $`\mathbb Z_q`$, as 3 is a non-residue,
+while $`Y`$ solves it in $`\mathbb F`$. A test commits to $`Y`$ and is refused at step 4.
+
+**Encoding.** A proof is the commitment (`Commitment::to_bytes`), the length of the evaluation
+proof (`LE32`), the evaluation proof, and the front end's messages: each round's values
+$`g(0),g(2),\dots,g(d)`$ and the $`v_j`$ as field elements of two 50-bit words, $`T_1`$ and $`T^*`$
+in slots as 50-bit words, each message padded to a byte. The transcript has the tag
+`JALI-V02-ROKOKO-CCS-C1-SHAKE128` and the application context. It absorbs, before anything else,
+the public-parameter seed, the set's name, the system's digest, the public input (`LE64` each)
+and the commitment. The digest is the 32 bytes squeezed from a transcript of tag
+`JALI-V02-ROKOKO-CCS-STATEMENT-C1-SHAKE128` after the system's canonical encoding: $`m`$,
+$`\ell`$, $`|w|`$ and the number of matrices as `LE32`, each matrix as the number of its entries
+(`LE64`) and its entries by row and column (row and column `LE32`, the value in 7 bytes, little
+endian), the number of terms as `LE32`, and each term as its coefficient (7 bytes), its number of
+matrices and their indices (`LE32`). A system computes it once, so its proofs and their checks
+hash it once.
+
+**Soundness.** By the soundness of the sumcheck and the Schwartz–Zippel lemma over
+$`\mathbb F`$, of $`q^2\approx2^{100}`$ elements, the front end adds a knowledge error of at most
+$`\bigl((d+2)\log_2m+2(\log_2n_w+1)+3\log_2E+3\bigr)/q^2`$ for constraints of degree $`d`$, given the
+evaluation proof's extractor: about $`2^{-92.6}`$ for a full `p-22` set with R1CS
+($`m=n_w=2^{20}`$, $`d=2`$), in line with the per-round terms of the evaluation proof
+([Security notes](#security-notes)). The argument is the usual compilation of a polynomial IOP
+with an extractable polynomial commitment. The extracted polynomial fixes the packed elements
+before the front end's first challenge, step 4 makes their slots residues except with
+probability $`(3\log_2E+2)/q^2`$, and steps 1 to 3 then make the witness satisfy the system. This
+is argued for the interactive protocol only. The non-interactive proof rests on Fiat–Shamir in
+the random-oracle model, and the evaluation proof's knowledge soundness on the paper's analysis,
+neither re-derived here.
 
 ## Transcript and encoding
 
@@ -159,3 +245,15 @@ registers: each 64-byte column is four AES blocks of one VAES vector, eight colu
 into words, and each nibble of a word looks up the 16 sums of its group of four rows by
 `vpermt2q`, the next columns' AES rounds interleaved with the lookups (about 20 ns per column
 on the Xeon, against 35 ns for drawing the bytes and combining them by byte tables).
+
+Proofs of constraint systems, at `p-22` with a random arithmetic circuit that fills the set
+(`ccs_proof::tests::bench`: $`2^{20}`$ witness entries and $`2^{20}-1`$ R1CS rows of five entries,
+each row setting an entry to the product of two affine functions of earlier ones), on the Apple
+M4, one thread, alternating with runs of the evaluation proof, load 5.1 to 8.4 from other jobs,
+rustc 1.101.0, 25 December 2026, six runs each: proving took 0.40 to 0.49 s and verifying 70 to
+74 ms (one run 207 ms), with proofs of 113,693 bytes. The evaluation proof of a random polynomial
+of the set took 0.089 to 0.124 s to commit, 0.137 to 0.144 s to prove (one run 0.403 s) and 4.0
+to 5.7 ms to verify, with 109,443 bytes. The front end adds about 0.2 s to proving and 4.2 KB to
+the proof, and most of the verifier's time is the evaluation of the 5.2 million matrix entries at
+the sumcheck's point, about 13 ns per entry, linear in the statement as for any verifier that
+reads an unstructured system.

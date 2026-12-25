@@ -17,11 +17,18 @@
 //! the index. [`Prover::commit`] commits to a polynomial, [`Prover::prove`] proves its
 //! evaluation at a point, and [`verify`] checks the proof against the commitment.
 //!
+//! On the commitment, [`Prover::prove_ccs`] proves that a witness satisfies a customizable
+//! constraint system over $`\mathbb Z_q`$ ([`Ccs`]: R1CS, Plonkish and AIR constraints, so any NP
+//! relation after an arithmetization), and [`verify_ccs`] checks the proof: a sumcheck front end
+//! reduces the statement to one evaluation of the committed witness.
+//!
 //! The parameter sets ([`Size`], $`2^{22}`$ to $`2^{30}`$ coefficients) are those of the
 //! reference implementation (`lattice-arguments/rokoko`), whose norm bounds are its measured
 //! norms with a margin, so completeness rests on measurements rather than a proof.
 //! `docs/rokoko.md` describes the protocol as implemented, its encodings, its soundness notes
 //! and where it departs from the paper and the reference. The code runs in variable time.
+pub(crate) mod ccs;
+pub(crate) mod ccs_proof;
 pub(crate) mod chain;
 pub(crate) mod channel;
 pub(crate) mod commit;
@@ -29,6 +36,7 @@ pub(crate) mod decompose;
 pub(crate) mod field;
 pub(crate) mod gadgets;
 pub(crate) mod layout;
+pub(crate) mod mle;
 pub(crate) mod params;
 pub(crate) mod project;
 pub(crate) mod ring;
@@ -37,6 +45,7 @@ pub(crate) mod sample;
 pub(crate) mod sumcheck;
 
 use crate::{Error, codec::MAX_PROOF_BYTES};
+pub use ccs::{Ccs, MAX_CCS_DEGREE};
 use chain::VerifierKey;
 use commit::{Keys, ProverKeys};
 use gadgets::R;
@@ -188,6 +197,39 @@ impl Proof {
     }
 }
 
+/// A proof of a [`Ccs`] statement: the commitment to the witness, the evaluation proof and the
+/// messages of the front end (`docs/rokoko.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CcsProof {
+    bytes: Vec<u8>,
+}
+
+impl CcsProof {
+    /// The encoding.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// A proof from its encoding, which [`verify_ccs`] parses. Refuses encodings above 16 MiB
+    /// with [`Error::Encoding`].
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, Error> {
+        if bytes.len() > MAX_PROOF_BYTES {
+            return Err(Error::Encoding);
+        }
+        Ok(Self { bytes })
+    }
+
+    /// The length of the encoding in bytes.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Whether the encoding is empty (never, for a proof that [`Prover::prove_ccs`] made).
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+}
+
 /// A prover for the parameters of a set, which keeps the rows of the keys it has expanded.
 pub struct Prover<'a> {
     pp: &'a PublicParams,
@@ -249,6 +291,39 @@ impl<'a> Prover<'a> {
         ring::from_slots(&value, &mut v);
         Ok((v, Proof { bytes }))
     }
+}
+
+impl Prover<'_> {
+    /// Prove that `witness` satisfies `ccs` with the public `inputs`, under the application
+    /// context `context`: the witness is committed with the parameters of this prover, whose
+    /// polynomial must hold twice $`n_w/64`$ elements for the witness padded to $`n_w`$ entries,
+    /// a power of two of at least 64 and $`\ell+1`$ (`docs/rokoko.md`). Fails with
+    /// [`Error::Dimension`] for an assignment of other lengths or a witness too large for the
+    /// set, with [`Error::Encoding`] for a value that is not a residue, with [`Error::Witness`]
+    /// if the assignment does not satisfy the system, and as [`Prover::prove`] does.
+    pub fn prove_ccs(
+        &mut self,
+        ccs: &Ccs,
+        inputs: &[u64],
+        witness: &[u64],
+        context: &[u8],
+    ) -> Result<CcsProof, Error> {
+        let bytes = ccs_proof::prove(self, ccs, inputs, witness, context)?;
+        Ok(CcsProof { bytes })
+    }
+}
+
+/// Verify `proof` that some witness satisfies `ccs` with the public `inputs`, under the context
+/// of the prover. Fails with [`Error::InvalidProof`] or [`Error::Encoding`], and with
+/// [`Error::Dimension`] for an input of another length or a system too large for the set.
+pub fn verify_ccs(
+    pp: &PublicParams,
+    ccs: &Ccs,
+    inputs: &[u64],
+    proof: &CcsProof,
+    context: &[u8],
+) -> Result<(), Error> {
+    ccs_proof::verify(pp, ccs, inputs, proof.as_bytes(), context)
 }
 
 /// The slots of elements given by their coefficients.

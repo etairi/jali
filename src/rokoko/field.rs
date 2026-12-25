@@ -53,6 +53,23 @@ impl F2 {
             c1: neg(self.c1),
         }
     }
+
+    /// The product by $`x\in\mathbb Z_q`$.
+    #[inline(always)]
+    pub(crate) fn mul_base(self, x: u64) -> Self {
+        Self {
+            c0: mul(self.c0, x),
+            c1: mul(self.c1, x),
+        }
+    }
+
+    /// The conjugate $`c_0-c_1Y`$: the Frobenius $`x\mapsto x^q`$, as 3 is a non-residue.
+    pub(crate) fn conj(self) -> Self {
+        Self {
+            c0: self.c0,
+            c1: neg(self.c1),
+        }
+    }
 }
 
 impl Add for F2 {

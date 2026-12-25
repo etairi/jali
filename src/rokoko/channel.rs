@@ -111,6 +111,11 @@ impl Writer {
 
     /// Three field elements.
     pub(crate) fn field3(&mut self, f: &[F2; 3]) -> Result<(), Error> {
+        self.fields(f)
+    }
+
+    /// Field elements, two words each.
+    pub(crate) fn fields(&mut self, f: &[F2]) -> Result<(), Error> {
         let mut w = BitWriter::new();
         for x in f {
             w.unsigned(u128::from(x.c0), WORD_BITS)?;
@@ -304,12 +309,18 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn field3(&mut self) -> Result<[F2; 3], Error> {
+        let f = self.fields(3)?;
+        Ok([f[0], f[1], f[2]])
+    }
+
+    /// `count` field elements.
+    pub(crate) fn fields(&mut self, count: usize) -> Result<Vec<F2>, Error> {
         self.read(|r| {
-            let mut out = [F2::ZERO; 3];
-            for x in out.iter_mut() {
+            let mut out = Vec::with_capacity(count);
+            for _ in 0..count {
                 let c0 = r.uniform(u128::from(Q))? as u64;
                 let c1 = r.uniform(u128::from(Q))? as u64;
-                *x = F2::new(c0, c1);
+                out.push(F2::new(c0, c1));
             }
             Ok(out)
         })
