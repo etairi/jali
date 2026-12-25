@@ -3,7 +3,7 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-26
 
 The proofs and transcripts are those of 0.4.4.
 

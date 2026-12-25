@@ -16,7 +16,7 @@ them. Neither is zero knowledge.
 
 ## Status
 
-Jali is research code, version 0.4.
+Jali is research code, version 0.5.
 
 - **Not audited.** No independent review of the code or of its parameters has taken place.
 - **Constant time on secrets, as far as checked, with the feature `constant-time`, which is off
@@ -68,7 +68,7 @@ depend on its crate alone, which has the same modules under its own name.
 
 ```toml
 [dependencies]
-jali = { version = "0.4", features = ["serde"] }
+jali = { version = "0.5", features = ["serde"] }
 ```
 
 The crates forbid `unsafe` code and have no C dependencies. The exception is the `simd` feature,
@@ -240,7 +240,7 @@ the witness may measure how long the prover takes, as on a user's device or on a
 with others:
 
 ```toml
-jali = { version = "0.4", features = ["constant-time"] }
+jali = { version = "0.5", features = ["constant-time"] }
 ```
 
 Without it the proofs are the same and the prover's time depends on the witness. It does not
