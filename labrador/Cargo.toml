@@ -8,7 +8,7 @@ description = "LaBRADOR (Beullens and Seiler, CRYPTO 2023, ePrint 2022/1341): a 
 repository = "https://github.com/etairi/jali"
 documentation = "https://docs.rs/jali-labrador"
 readme = "README.md"
-keywords = ["lattice", "labrador", "succinct", "post-quantum", "zero-knowledge"]
+keywords = ["lattice", "labrador", "succinct", "post-quantum", "snark"]
 categories = ["cryptography", "mathematics"]
 include = ["/src", "/examples", "/docs/katex-header.html", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 

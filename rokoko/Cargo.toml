@@ -8,7 +8,7 @@ description = "RoKoko (ePrint 2026/575): lattice-based succinct proofs of custom
 repository = "https://github.com/etairi/jali"
 documentation = "https://docs.rs/jali-rokoko"
 readme = "README.md"
-keywords = ["lattice", "snark", "polynomial-commitment", "post-quantum", "zero-knowledge"]
+keywords = ["lattice", "snark", "r1cs", "ccs", "post-quantum"]
 categories = ["cryptography", "mathematics"]
 include = ["/src", "/docs/katex-header.html", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 

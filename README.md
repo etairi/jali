@@ -314,15 +314,15 @@ package.
 
 ## Performance
 
-Indicative timings of version 0.1 from one benchmark session on an Apple M4 (4 performance and
-6 efficiency cores, 16 GiB), macOS 27.0.1, rustc 1.99.0, default release profile. Each figure is the median
-wall-clock time of one call over seeds 1 to 3 and five rounds (15 proofs and 45 verifications
+Indicative timings of version 0.1 from one benchmark session on an Apple M4 (4 performance and 6
+efficiency cores, 16 GiB), macOS 27.0.1, rustc 1.99.0, default release profile. Each figure is the
+median wall-clock time of one call over seeds 1 to 3 and five rounds (15 proofs and 45 verifications
 per row); `parallel` ran on two threads (`RAYON_NUM_THREADS=2`). The machine carried other load
-(median one-minute load average 5.15), and the number of rejection-sampling restarts varies with
-the seed and the statement, so single proofs can take much longer or shorter than the median.
-`cargo bench -p jali-lnp --bench protocols` times the opening proof and the other protocols on `toy_d64` at
-one fixed seed, and `cargo run --release -p jali-lnp --features serde --example possession` times one proof
-of the example.
+(median one-minute load average 5.15), and the number of rejection-sampling restarts varies with the
+seed and the statement, so single proofs can take much longer or shorter than the median.
+`cargo bench -p jali-lnp --bench protocols` times the opening proof and the other protocols on
+`toy_d64` at one fixed seed, and `cargo run --release -p jali-lnp --features serde --example
+possession` times one proof of the example.
 
 | Statement | Prove, 1 thread | Prove, `parallel` (2 threads) | Verify, 1 thread |
 | --- | ---: | ---: | ---: |
@@ -354,18 +354,18 @@ LaBRADOR's proofs take 0.47 to 0.52 and 0.46 to 0.55 on the M4, and 0.16 to 0.21
 on the EPYC (one thread, the least of 6 to 12 runs, alternating with those of 0.4.1, rustc 1.100,
 24 December 2026, both machines under other load).
 
-RoKoko's evaluation proof, which its proofs of constraint systems run on (`docs/rokoko.md`), against the authors'
-implementation from 2<sup>22</sup> to 2<sup>30</sup> coefficients on an Intel Xeon Platinum 8581C
-with AVX-512 IFMA (medians of three runs): committing takes 0.57 to 0.91 of its time, proving
-0.84 to 1.11 (its time counting a check of its claims, 4 ms to 1 s, and 0.96 to 1.14 without
+RoKoko's evaluation proof, which its proofs of constraint systems run on (`docs/rokoko.md`), against
+the authors' implementation from 2<sup>22</sup> to 2<sup>30</sup> coefficients on an Intel Xeon
+Platinum 8581C with AVX-512 IFMA (medians of three runs): committing takes 0.57 to 0.91 of its time,
+proving 0.84 to 1.11 (its time counting a check of its claims, 4 ms to 1 s, and 0.96 to 1.14 without
 it), verifying 0.94 to 1.15 (its time counting its decoding of the proof), with 38 to 61 % of its
-memory. On an Apple M4, from 2<sup>22</sup> to 2<sup>26</sup> coefficients: 0.59 to 0.63 to
-commit, 0.25 to 0.42 to prove and 0.31 to 0.34 to verify. One thread, alternating runs, 24
-December 2026. A proof of an R1CS of 2<sup>20</sup> constraints at the smallest set took 0.34 to
-0.44 s to prove and 70 ms to verify on the M4, with 113,635 bytes, and one of 2<sup>28</sup>
-constraints at the largest set 198 s and 31 s on the Xeon, with 119,900 bytes and 42.7 GB of
-memory (one thread, 25 December 2026). The verifier's time is mostly the evaluation of the
-system's entries, five per constraint here.
+memory. On an Apple M4, from 2<sup>22</sup> to 2<sup>26</sup> coefficients: 0.59 to 0.63 to commit,
+0.25 to 0.42 to prove and 0.31 to 0.34 to verify. One thread, alternating runs, 24 December 2026. A
+proof of an R1CS of 2<sup>20</sup> constraints at the smallest set took 0.34 to 0.44 s to prove and
+70 ms to verify on the M4, with 113,635 bytes, and one of 2<sup>28</sup> constraints at the largest
+set 198 s and 31 s on the Xeon, with 119,900 bytes and 42.7 GB of memory (one thread, 25 December
+2026). The verifier's time is mostly the evaluation of the system's entries, five per constraint
+here.
 
 ## Documentation
 
