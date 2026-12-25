@@ -30,11 +30,15 @@ cargo deny check --all-features --workspace
 
 ## Slow tests
 
-Ten tests are ignored in ordinary runs; `.github/workflows/slow.yml` runs them nightly. They are
-the proofs of `lnp/tests/tag_preimage.rs` in its four forms, the dense maps of every block
-combination (`lnp/tests/block_combinations.rs`), the extended NTT oracle
-(`ntt_ten_thousand_pairs_per_prime`) and the Gaussian sampler against its reference on 100,000
-coefficients per width. Each takes up to minutes in a release build.
+Twenty-four tests are ignored in ordinary runs, and `.github/workflows/slow.yml` runs them
+nightly over the whole workspace. They are the seven proofs of `lnp/tests/tag_preimage.rs` in its
+forms, the dense maps of every block combination (`lnp/tests/block_combinations.rs`), the
+extended NTT oracle (`ntt_ten_thousand_pairs_per_prime`), the Gaussian sampler against its
+reference on 100,000 coefficients per width, the timings of both modes of the extractable
+toolbox, the searches that report LNP22's seeds and parameter shapes, LaBRADOR's test that every
+changed byte of a proof is refused, RoKoko's whole proofs at 2<sup>24</sup> and 2<sup>26</sup>
+coefficients with its benchmarks and speed probes, and one example of the README. Each takes up
+to minutes in a release build.
 
 ```sh
 cargo test --locked --workspace --release --all-features -- --ignored
@@ -44,12 +48,12 @@ cargo test --locked --release -p jali-lnp --all-features --test tag_preimage -- 
 
 ## Oracles and known-answer vectors
 
-Several modules keep a slow reference implementation next to the fast one and test that both
-give the same outputs and read the same bytes (the `oracle_tests` and `*_tests` modules under
-each crate's `src/`). `lnp/tests/arithmetic.rs` compares the RNS arithmetic with num-bigint schoolbook products.
-`lnp/kat/primitives.json` holds known-answer vectors written by an independent Python implementation
-of the streams, samplers, rejection decisions and codecs (`tools/kat/generate.py`); a larger run
-of the rejection oracle is
+Several modules keep a slow reference implementation next to the fast one and test that both give
+the same outputs and read the same bytes (the `oracle_tests` and `*_tests` modules under each
+crate's `src/`). `lnp/tests/arithmetic.rs` compares the RNS arithmetic with num-bigint schoolbook
+products. `lnp/kat/primitives.json` holds known-answer vectors written by an independent Python
+implementation of the streams, samplers, rejection decisions and codecs (`tools/kat/generate.py`); a
+larger run of the rejection oracle is
 
 ```sh
 python3 tools/kat/generate.py --count 100000 --output primitives-100k.json
@@ -70,8 +74,8 @@ key labels `abdlop/opening-proof` and `tbox/proof`
 ([security notes](docs/security.md#randomness-and-seeds)). Every parameter field enters the
 transcript, the `estimator` string included, so parameter metadata changes the pins too.
 
-The transcripts follow draft-irtf-cfrg-fiat-shamir-04: `core/src/fiat_shamir/tests.rs` runs
-the draft's SHAKE128 vectors (`core/kat/ietf/`), and `lnp/src/tbox/io_pattern_tests.rs` records every
+The transcripts follow draft-irtf-cfrg-fiat-shamir-04: `core/src/fiat_shamir/tests.rs` runs the
+draft's SHAKE128 vectors (`core/kat/ietf/`), and `lnp/src/tbox/io_pattern_tests.rs` records every
 verifier's calls on the sponge and checks them against the IO patterns of `docs/encodings.md`. A
 change to what a proof absorbs or squeezes, or to a codec, changes the transcript version or the
 codec version in the tags (`V02`, `C1`) and the IO pattern tests with it.

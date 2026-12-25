@@ -18,4 +18,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked --release --all-features -- --ignored
+      # Every crate of the workspace: a run at the root alone would test only the facade.
+      - run: cargo test --locked --workspace --release --all-features -- --ignored

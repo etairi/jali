@@ -35,7 +35,8 @@ The proofs and transcripts are those of 0.4.4.
 - The moduli of the transforms moved to `math::moduli`, which LaBRADOR shares, and
   `params::moduli` re-exports them.
 - CI checks each proof system alone, with and without the kernels, and none of them, and it
-  lints, tests, packages and audits every crate of the workspace.
+  lints, tests, packages and audits every crate of the workspace. Its nightly run of the slow
+  tests covers every crate.
 
 ## [0.4.4] - 2026-12-25
 
