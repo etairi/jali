@@ -199,7 +199,8 @@ The module `rokoko` proves that a witness satisfies a customizable constraint sy
 Z<sub>q</sub>, q = 2<sup>50</sup> - 2687: matrices M<sub>j</sub> and terms (c<sub>i</sub>,
 S<sub>i</sub>) such that Σ<sub>i</sub> c<sub>i</sub> ∘<sub>j∈S<sub>i</sub></sub> M<sub>j</sub>z = 0
 for z = (1, x, w). R1CS, Plonkish and AIR constraints are instances, so any NP relation can be
-proven once arithmetized over Z<sub>q</sub>. The proof commits to the witness with RoKoko's
+proven once arithmetized over Z<sub>q</sub>: `Ccs::r1cs`, `Ccs::air` and `Ccs::plonkish` build
+the systems of these descriptions. The proof commits to the witness with RoKoko's
 polynomial commitment, a sumcheck front end reduces the statement to one evaluation of it, and
 the evaluation proof proves that evaluation. Proofs are about 114 KB, and the verifier's time
 is linear in the number of matrix entries. They are not zero knowledge.
@@ -236,8 +237,9 @@ with others:
 jali = { version = "0.4", features = ["constant-time"] }
 ```
 
-Without it the proofs are the same and the prover's time depends on the witness. The measures
-and how they were checked are in the [security
+Without it the proofs are the same and the prover's time depends on the witness. It does not
+cover LaBRADOR and RoKoko, whose provers run in variable time in every build. The measures and
+how they were checked are in the [security
 notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 
 ## Features
@@ -247,7 +249,7 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 | `serde` | Parameter sets from JSON (`TboxParams::from_json`) and export of statement requirements. Proofs always use the binary codec. |
 | `parallel` | Rayon parallelism inside proving and verifying. Outputs do not depend on the number of threads. |
 | `test-utils` | Capture and replay of sampler randomness, for tests only. |
-| `constant-time` | Off by default ([constant time](#constant-time)). The measures against timing side channels that cost time: the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from 128 bits of the uniform value in a fixed sequence of operations, the rejection tests compute their exponential in a fixed number of steps, products with secret polynomials take one path whatever their shape, the witness mapping chooses its path from public bounds, and the arithmetic's conditional subtractions are conditional moves on x86 and AArch64 and reductions use a reciprocal instead of a division. The provers and their parallel tasks run with Arm's DIT set, through side-channel-toolkit. Without it these run in variable time, with the same proofs. About twice the sampler's time, and 29 % to 58 % of a proof on an Apple M4 (`docs/security.md`). |
+| `constant-time` | Off by default ([constant time](#constant-time)). The measures against timing side channels that cost time: the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from 128 bits of the uniform value in a fixed sequence of operations, the rejection tests compute their exponential in a fixed number of steps, products with secret polynomials take one path whatever their shape, the witness mapping chooses its path from public bounds, and the arithmetic's conditional subtractions are conditional moves on x86 and AArch64 and reductions use a reciprocal instead of a division. The provers and their parallel tasks run with Arm's DIT set, through side-channel-toolkit. Without it these run in variable time, with the same proofs. LaBRADOR and RoKoko are not covered: their provers run in variable time in every build. About twice the sampler's time, and 29 % to 58 % of a proof on an Apple M4 (`docs/security.md`). |
 | `ctgrind` | Memcheck's constant-time check of the provers (`tests/ctgrind.rs`, run under Valgrind by `tools/ctgrind.sh`): the crate marks public what the protocols reveal by design (the challenges, the decisions of rejection sampling, the verdicts of checks, the commitments, first messages and accepted responses), so that the check fails on any other branch or memory address that depends on a witness or a seed. It passes with no report. Implies `constant-time`. Without Valgrind the marks do nothing. |
 | `zeroize` | On by default. The wiping of secrets that happens by itself: on drop (coefficients, residues and transforms, sponge and PRG states, sampler buffers, the AES key schedule through the `zeroize` features of `aes` and `ctr`) and of the scratch buffers of an operation. Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe either way. Without it proving is faster and leaves secrets in freed memory. |
 | `simd` | On by default. Kernels for x86-64 and AArch64, chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset. The products of the rings of the LNP22 proofs with moduli below 2<sup>126</sup> and of every LaBRADOR ring run in lanes of 32 bits, over primes below 2<sup>31</sup>/3, with AVX2 or NEON, and with AVX-512 IFMA over primes below 2<sup>51</sup> (in LNP22 rings where no more of these are needed than primes of 62 bits, at most four). Those of the larger rings, and LaBRADOR's operations by coefficient, run with AVX-512F and AVX-512DQ, LaBRADOR's projection with AVX-512BW or AVX2, its column sums with AVX2, and the Keccak permutation with BMI1 and BMI2. The outputs are those of the scalar code, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. RoKoko's transforms, products, sums of products and folds run with AVX-512 IFMA, and its projections with AVX-512F or NEON. |
@@ -345,9 +347,11 @@ with AVX-512 IFMA (medians of three runs): committing takes 0.57 to 0.91 of its 
 it), verifying 0.94 to 1.15 (its time counting its decoding of the proof), with 38 to 61 % of its
 memory. On an Apple M4, from 2<sup>22</sup> to 2<sup>26</sup> coefficients: 0.59 to 0.63 to
 commit, 0.25 to 0.42 to prove and 0.31 to 0.34 to verify. One thread, alternating runs, 24
-December 2026. A proof of an R1CS of 2<sup>20</sup> constraints at the smallest set took 0.40 to
-0.49 s to prove and 70 to 74 ms to verify on the M4, with 113,693 bytes (one thread, 25 December
-2026), the verifier's time mostly the evaluation of the system's 5.2 million entries.
+December 2026. A proof of an R1CS of 2<sup>20</sup> constraints at the smallest set took 0.34 to
+0.44 s to prove and 70 ms to verify on the M4, with 113,635 bytes, and one of 2<sup>28</sup>
+constraints at the largest set 198 s and 31 s on the Xeon, with 119,900 bytes and 42.7 GB of
+memory (one thread, 25 December 2026). The verifier's time is mostly the evaluation of the
+system's entries, five per constraint here.
 
 ## Documentation
 

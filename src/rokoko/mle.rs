@@ -109,21 +109,58 @@ pub(crate) fn next_claim(claim: F2, sent: &[F2], r: F2) -> F2 {
     interpolate(&values, r)
 }
 
-/// The prover of $`\sum_xe(x)\sum_ic_i\prod_{j\in S_i}v_j(x)`$: the round polynomials have
-/// degree $`1+\max_i|S_i|`$.
+/// The tables of [`ProductSum`]: residues until the first fold, which halves them into field
+/// elements of the same total size.
+pub(crate) enum Tables {
+    Residues(Vec<Vec<u64>>),
+    Fields(Vec<Vec<F2>>),
+}
+
+impl Tables {
+    fn len(&self) -> usize {
+        match self {
+            Self::Residues(v) => v.first().map_or(0, Vec::len),
+            Self::Fields(v) => v.first().map_or(0, Vec::len),
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Self::Residues(v) => v.len(),
+            Self::Fields(v) => v.len(),
+        }
+    }
+
+    #[inline(always)]
+    fn get(&self, j: usize, i: usize) -> F2 {
+        match self {
+            Self::Residues(v) => F2::from_base(v[j][i]),
+            Self::Fields(v) => v[j][i],
+        }
+    }
+}
+
+/// The prover of $`\sum_x\mathrm{eq}(\tau,x)\sum_ic_i\prod_{j\in S_i}v_j(x)`$: the round
+/// polynomials have degree $`1+\max_i|S_i|`$. No table of $`\mathrm{eq}(\tau,\cdot)`$ is kept:
+/// the round that binds bit $`b`$, after the bits above it took the values $`r`$, sends
+/// $`s\,\mathrm{eq}(\tau_b,X)\sum_{x'}\mathrm{eq}(\tau_{<b},x')\,G(X,x')`$ with
+/// $`s=\prod\mathrm{eq}(\tau_{b'},r_{b'})`$ over the bound bits, the same polynomial as with the table.
 pub(crate) struct ProductSum {
-    e: Vec<F2>,
-    v: Vec<Vec<F2>>,
+    tau: Vec<F2>,
+    scale: F2,
+    v: Tables,
     terms: Vec<(F2, Vec<usize>)>,
     degree: usize,
 }
 
 impl ProductSum {
-    pub(crate) fn new(e: Vec<F2>, v: Vec<Vec<F2>>, terms: Vec<(F2, Vec<usize>)>) -> Self {
-        debug_assert!(v.iter().all(|t| t.len() == e.len()));
+    /// The tables `v` have $`2^{|\tau|}`$ entries each.
+    pub(crate) fn new(tau: Vec<F2>, v: Tables, terms: Vec<(F2, Vec<usize>)>) -> Self {
+        debug_assert!(v.count() == 0 || v.len() == 1 << tau.len());
         let degree = 1 + terms.iter().map(|(_, s)| s.len()).max().unwrap_or(0);
         Self {
-            e,
+            tau,
+            scale: F2::ONE,
             v,
             terms,
             degree,
@@ -142,48 +179,83 @@ impl ProductSum {
         })
     }
 
+    /// The number of bits not bound yet.
+    fn bits(&self) -> usize {
+        self.v.len().trailing_zeros() as usize
+    }
+
     /// The round polynomial at $`0,2,\dots,d`$.
     pub(crate) fn round(&self) -> Vec<F2> {
-        let h = self.e.len() / 2;
+        let k = self.bits();
+        let h = 1usize << (k - 1);
+        let low = SplitEq::new(&self.tau[..k - 1]);
+        let tb = self.tau[k - 1];
         let d = self.degree;
-        let t = self.v.len();
+        let t = self.v.count();
+        // The sum over x' at X = 0, 2, ..., d.
         let mut acc = vec![F2::ZERO; d];
         let mut x = vec![F2::ZERO; t];
         let mut dx = vec![F2::ZERO; t];
         for i in 0..h {
-            let mut e = self.e[i];
-            let de = self.e[i + h] - e;
+            let e = low.get(i);
             for j in 0..t {
-                x[j] = self.v[j][i];
-                dx[j] = self.v[j][i + h] - x[j];
+                x[j] = self.v.get(j, i);
+                dx[j] = self.v.get(j, i + h) - x[j];
             }
             acc[0] += e * self.terms_at(&x);
             // Step to 1, then accumulate 2..=d.
-            e += de;
             for j in 0..t {
                 x[j] += dx[j];
             }
             for a in acc.iter_mut().skip(1) {
-                e += de;
                 for j in 0..t {
                     x[j] += dx[j];
                 }
                 *a += e * self.terms_at(&x);
             }
         }
-        acc
+        // Times s eq(tau_b, X).
+        let at = |point: u64| {
+            let x = F2::from_base(point);
+            self.scale * (tb * x + tb.one_minus() * x.one_minus())
+        };
+        std::iter::once(0)
+            .chain(2..=d as u64)
+            .zip(acc)
+            .map(|(point, a)| at(point) * a)
+            .collect()
     }
 
     pub(crate) fn fold(&mut self, r: F2) {
-        fold(&mut self.e, r);
-        for t in &mut self.v {
-            fold(t, r);
-        }
+        let tb = self.tau[self.bits() - 1];
+        self.scale *= tb * r + tb.one_minus() * r.one_minus();
+        self.v = match std::mem::replace(&mut self.v, Tables::Fields(Vec::new())) {
+            // One table at a time, so that only one residue table and its half coexist.
+            Tables::Residues(v) => Tables::Fields(
+                v.into_iter()
+                    .map(|t| {
+                        let h = t.len() / 2;
+                        (0..h)
+                            .map(|i| {
+                                let a = F2::from_base(t[i]);
+                                a + r * (F2::from_base(t[i + h]) - a)
+                            })
+                            .collect()
+                    })
+                    .collect(),
+            ),
+            Tables::Fields(mut v) => {
+                for t in &mut v {
+                    fold(t, r);
+                }
+                Tables::Fields(v)
+            }
+        };
     }
 
     /// The tables' single values once every bit is bound.
     pub(crate) fn finals(&self) -> Vec<F2> {
-        self.v.iter().map(|t| t[0]).collect()
+        (0..self.v.count()).map(|j| self.v.get(j, 0)).collect()
     }
 }
 
@@ -261,14 +333,19 @@ mod tests {
         );
     }
 
-    /// Both provers' rounds pass the verifier's checks and end at the tables' extensions.
+    /// Both provers' rounds pass the verifier's checks and end at the tables' extensions, from
+    /// residue tables and from field tables alike.
     #[test]
     fn sumchecks_reduce_to_evaluations() {
         let mut rng = TestRng(11);
         let k = 6;
         let n = 1 << k;
-        let e: Vec<F2> = (0..n).map(|_| field(&mut rng)).collect();
-        let v: Vec<Vec<F2>> = (0..3)
+        let tau: Vec<F2> = (0..k).map(|_| field(&mut rng)).collect();
+        let e = eq_table(&tau);
+        let residues: Vec<Vec<u64>> = (0..3)
+            .map(|_| (0..n).map(|_| rng.residue()).collect())
+            .collect();
+        let fields: Vec<Vec<F2>> = (0..3)
             .map(|_| (0..n).map(|_| field(&mut rng)).collect())
             .collect();
         let terms = vec![
@@ -276,26 +353,32 @@ mod tests {
             (field(&mut rng), vec![2]),
             (F2::ONE, vec![]),
         ];
-        let mut ps = ProductSum::new(e.clone(), v.clone(), terms.clone());
-        let mut claim = (0..n).fold(F2::ZERO, |s, i| {
-            let x: Vec<F2> = v.iter().map(|t| t[i]).collect();
-            s + e[i] * ps.terms_at(&x)
-        });
-        let mut point = vec![F2::ZERO; k];
-        for round in 0..k {
-            let sent = ps.round();
-            assert_eq!(sent.len(), ps.degree());
-            let r = field(&mut rng);
-            claim = next_claim(claim, &sent, r);
-            ps.fold(r);
-            point[k - 1 - round] = r;
+        for tables in [Tables::Residues(residues), Tables::Fields(fields)] {
+            let v: Vec<Vec<F2>> = (0..3)
+                .map(|j| (0..n).map(|i| tables.get(j, i)).collect())
+                .collect();
+            let mut ps = ProductSum::new(tau.clone(), tables, terms.clone());
+            let mut claim = (0..n).fold(F2::ZERO, |s, i| {
+                let x: Vec<F2> = v.iter().map(|t| t[i]).collect();
+                s + e[i] * ps.terms_at(&x)
+            });
+            let mut point = vec![F2::ZERO; k];
+            for round in 0..k {
+                let sent = ps.round();
+                assert_eq!(sent.len(), ps.degree());
+                let r = field(&mut rng);
+                claim = next_claim(claim, &sent, r);
+                ps.fold(r);
+                point[k - 1 - round] = r;
+            }
+            let finals = ps.finals();
+            for (j, t) in v.iter().enumerate() {
+                assert_eq!(finals[j], evaluate(t, &point));
+            }
+            assert_eq!(claim, eq_eval(&tau, &point) * ps.terms_at(&finals));
         }
-        let finals = ps.finals();
-        for (j, t) in v.iter().enumerate() {
-            assert_eq!(finals[j], evaluate(t, &point));
-        }
-        assert_eq!(claim, evaluate(&e, &point) * ps.terms_at(&finals));
 
+        let mut point = vec![F2::ZERO; k];
         let (a, b): (Vec<F2>, Vec<F2>) = (0..n).map(|_| (field(&mut rng), field(&mut rng))).unzip();
         let mut claim = a.iter().zip(&b).fold(F2::ZERO, |s, (&x, &y)| s + x * y);
         let mut ip = InnerProduct {

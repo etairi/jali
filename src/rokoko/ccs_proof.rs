@@ -32,7 +32,7 @@ use super::{
     channel::{Reader, Writer},
     field::{F2, embedded, set_slot, slot},
     gadgets::R,
-    mle::{InnerProduct, ProductSum, SplitEq, eq_eval, eq_table, next_claim},
+    mle::{InnerProduct, ProductSum, SplitEq, Tables, eq_eval, eq_table, next_claim},
     ring::{D, Q, SLOTS, center, from_slots, inv, lift, mul},
 };
 use crate::{
@@ -45,6 +45,38 @@ const DIGIT_LOG: u32 = 25;
 
 /// $`\log_2`$ of the slots of an element.
 const SLOTS_LOG: usize = 6;
+
+/// A witness entry: a residue, or a field element in the tests.
+trait Slot: Copy + Default {
+    fn field(self) -> F2;
+
+    /// `f` times the entry.
+    fn times(self, f: F2) -> F2;
+}
+
+impl Slot for u64 {
+    #[inline(always)]
+    fn field(self) -> F2 {
+        F2::from_base(self)
+    }
+
+    #[inline(always)]
+    fn times(self, f: F2) -> F2 {
+        f.mul_base(self)
+    }
+}
+
+impl Slot for F2 {
+    #[inline(always)]
+    fn field(self) -> F2 {
+        self
+    }
+
+    #[inline(always)]
+    fn times(self, f: F2) -> F2 {
+        f * self
+    }
+}
 
 /// The dimensions of a statement's proof.
 struct Shape {
@@ -82,7 +114,7 @@ impl Shape {
 }
 
 /// The coefficients of the committed polynomial: the digits of the packed elements.
-fn polynomial(pp: &PublicParams, w: &[F2]) -> Vec<u64> {
+fn polynomial<T: Slot>(pp: &PublicParams, w: &[T]) -> Vec<u64> {
     let elements = w.len() / SLOTS;
     let base = 1i64 << DIGIT_LOG;
     let mut out = vec![0u64; pp.coefficients()];
@@ -90,7 +122,7 @@ fn polynomial(pp: &PublicParams, w: &[F2]) -> Vec<u64> {
     let mut c = [0u64; D];
     for e in 0..elements {
         for (j, &x) in w[e * SLOTS..(e + 1) * SLOTS].iter().enumerate() {
-            set_slot(&mut s, j, x);
+            set_slot(&mut s, j, x.field());
         }
         from_slots(&s, &mut c);
         for (k, &x) in c.iter().enumerate() {
@@ -104,11 +136,11 @@ fn polynomial(pp: &PublicParams, w: &[F2]) -> Vec<u64> {
 }
 
 /// $`\sum_e\mathrm{eq}(r,e)W_e`$ in slots: slot $`j`$ is $`\sum_e\mathrm{eq}(r,e)w_{64e+j}`$.
-fn opening(w: &[F2], r: &[F2]) -> R {
+fn opening<T: Slot>(w: &[T], r: &[F2]) -> R {
     let mut acc = [F2::ZERO; SLOTS];
     for (e, &q) in eq_table(r).iter().enumerate() {
         for (j, a) in acc.iter_mut().enumerate() {
-            *a += q * w[e * SLOTS + j];
+            *a += w[e * SLOTS + j].times(q);
         }
     }
     let mut out = [0u64; D];
@@ -121,10 +153,12 @@ fn opening(w: &[F2], r: &[F2]) -> R {
 /// The point of the evaluation proof, as (inner, outer) coefficients: bit $`b`$ of an index
 /// gets $`r_b`$ below $`\log_2E`$, $`B/(B+1)`$ at $`\log_2E`$ (the digit) and 0 above.
 fn point(pp: &PublicParams, r: &[F2]) -> (Vec<Element>, Vec<Element>) {
-    let (hl, wl) = (
-        pp.rows().trailing_zeros() as usize,
-        pp.columns().trailing_zeros() as usize,
-    );
+    point_for(pp.rows(), pp.columns(), r)
+}
+
+/// [`point`] for a polynomial of `h` rows and `w` columns.
+fn point_for(h: usize, w: usize, r: &[F2]) -> (Vec<Element>, Vec<Element>) {
+    let (hl, wl) = (h.trailing_zeros() as usize, w.trailing_zeros() as usize);
     let digit = mul(1 << DIGIT_LOG, inv((1 << DIGIT_LOG) + 1));
     let coordinate = |b: usize| -> Element {
         let f = match b.cmp(&r.len()) {
@@ -187,6 +221,7 @@ fn column_weights(ccs: &Ccs, rx: &[F2], gamma: &[F2], n_w: usize) -> (Vec<F2>, V
         let mut row = usize::MAX;
         let mut weight = F2::ZERO;
         for &(r, column, value) in ccs.matrix(j) {
+            let (r, column) = (r as usize, column as usize);
             if r != row {
                 row = r;
                 weight = g * ex[r];
@@ -215,6 +250,7 @@ fn matrices_at(ccs: &Ccs, gamma: &[F2], rx: &[F2], lo: &[F2], hi: F2) -> F2 {
         let mut sum = F2::ZERO;
         let (mut row, mut aw, mut ap) = (usize::MAX, F2::ZERO, F2::ZERO);
         for &(r, column, value) in ccs.matrix(j) {
+            let (r, column) = (r as usize, column as usize);
             if r != row {
                 if row != usize::MAX {
                     sum += ex.get(row) * (witness * aw + hi * ap);
@@ -253,32 +289,31 @@ pub(crate) fn prove(
     context: &[u8],
 ) -> Result<Vec<u8>, Error> {
     ccs.check_assignment(inputs, witness)?;
-    let products = ccs.products(inputs, witness);
+    let shape = Shape::new(prover.pp, ccs)?;
+    let products = ccs.products(inputs, witness, 1 << shape.rows_log);
     if !ccs.satisfied_by(&products) {
         return Err(Error::Witness);
     }
-    let w = witness.iter().map(|&x| F2::from_base(x)).collect();
-    let products = products
-        .into_iter()
-        .map(|v| v.into_iter().map(F2::from_base).collect())
-        .collect();
-    prove_unchecked(prover, ccs, inputs, w, products, context)
+    let tables = Tables::Residues(products);
+    prove_unchecked(prover, ccs, inputs, witness.to_vec(), tables, context)
 }
 
-/// The proof for the witness `w` of field elements and its products $`M_jz`$, not checked: the
-/// tests give elements outside $`\mathbb Z_q`$.
-fn prove_unchecked(
+/// The proof for the witness `w` and its products $`M_jz`$ in `tables`, not checked: the tests
+/// give elements outside $`\mathbb Z_q`$. Memory: the products as residues until the first fold,
+/// then halved into field elements; the column weights folded in place; the witness released
+/// before the evaluation proof.
+fn prove_unchecked<T: Slot>(
     prover: &mut Prover<'_>,
     ccs: &Ccs,
     inputs: &[u64],
-    mut w: Vec<F2>,
-    products: Vec<Vec<F2>>,
+    mut w: Vec<T>,
+    tables: Tables,
     context: &[u8],
 ) -> Result<Vec<u8>, Error> {
     let pp = prover.pp;
     let shape = Shape::new(pp, ccs)?;
     let n_w = shape.witness();
-    w.resize(n_w, F2::ZERO);
+    w.resize(n_w, T::default());
     let mut p = Vec::with_capacity(inputs.len() + 1);
     p.push(1u64);
     p.extend_from_slice(inputs);
@@ -290,19 +325,22 @@ fn prove_unchecked(
     // 1. The rows.
     let m = 1 << shape.rows_log;
     let tau = fields(&mut ch, shape.rows_log)?;
-    let tables = products
-        .into_iter()
-        .map(|mut t| {
-            t.resize(m, F2::ZERO);
-            t
-        })
-        .collect();
+    let tables = match tables {
+        Tables::Residues(mut v) => {
+            v.iter_mut().for_each(|t| t.resize(m, 0));
+            Tables::Residues(v)
+        }
+        Tables::Fields(mut v) => {
+            v.iter_mut().for_each(|t| t.resize(m, F2::ZERO));
+            Tables::Fields(v)
+        }
+    };
     let terms = ccs
         .terms()
         .iter()
         .map(|(c, s)| (F2::from_base(*c), s.clone()))
         .collect();
-    let mut sum = ProductSum::new(eq_table(&tau), tables, terms);
+    let mut sum = ProductSum::new(tau, tables, terms);
     let mut rx = vec![F2::ZERO; shape.rows_log];
     for k in 0..shape.rows_log {
         ch.fields(&sum.round())?;
@@ -316,25 +354,30 @@ fn prove_unchecked(
 
     // 2. The columns, the half bit first.
     let gamma = fields(&mut ch, ccs.matrices())?;
-    let (aw, ap) = column_weights(ccs, &rx, &gamma, n_w);
+    let (mut aw, ap) = column_weights(ccs, &rx, &gamma, n_w);
     let public_weight = |i: usize| ap.get(i).copied().unwrap_or(F2::ZERO);
     let public = |i: usize| p.get(i).map_or(F2::ZERO, |&x| F2::from_base(x));
     let (mut g0, mut g2) = (F2::ZERO, F2::ZERO);
     for i in 0..n_w {
         let (a0, a1) = (aw[i], public_weight(i));
-        let (z0, z1) = (w[i], public(i));
-        g0 += a0 * z0;
+        let (z0, z1) = (w[i].field(), public(i));
+        g0 += w[i].times(a0);
         g2 += (a1 + a1 - a0) * (z1 + z1 - z0);
     }
     ch.fields(&[g0, g2])?;
     let hi = ch.field()?;
+    for (i, a) in aw.iter_mut().enumerate() {
+        *a += hi * (public_weight(i) - *a);
+    }
     let mut ip = InnerProduct {
-        a: (0..n_w)
-            .map(|i| aw[i] + hi * (public_weight(i) - aw[i]))
+        a: aw,
+        b: (0..n_w)
+            .map(|i| {
+                let z0 = w[i].field();
+                z0 + hi * (public(i) - z0)
+            })
             .collect(),
-        b: (0..n_w).map(|i| w[i] + hi * (public(i) - w[i])).collect(),
     };
-    drop(aw);
     let mut ry = vec![F2::ZERO; shape.witness_log];
     for k in 0..shape.witness_log {
         ch.fields(&ip.round())?;
@@ -360,7 +403,11 @@ fn prove_unchecked(
         b: w.as_chunks::<SLOTS>()
             .0
             .iter()
-            .map(|e| e.iter().zip(&delta).fold(F2::ZERO, |s, (&x, &d)| s + d * x))
+            .map(|e| {
+                e.iter()
+                    .zip(&delta)
+                    .fold(F2::ZERO, |s, (&x, &d)| s + x.times(d))
+            })
             .collect(),
     };
     let el = shape.elements_log();
@@ -373,6 +420,7 @@ fn prove_unchecked(
     }
     drop(ip);
     let t_star = opening(&w, &rs);
+    drop(w);
     ch.uniform(&[t_star])?;
 
     // 5. The evaluation proof.
@@ -507,7 +555,13 @@ pub(crate) fn verify(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CcsProof, Size, ccs::tests::cubic, ring, ring::tests::TestRng, verify_ccs};
+    use super::super::{
+        CcsProof, Size,
+        ccs::tests::{cubic, fibonacci, plonk_cubic},
+        ring,
+        ring::tests::TestRng,
+        verify_ccs,
+    };
     use super::*;
 
     fn pp() -> PublicParams {
@@ -578,6 +632,71 @@ mod tests {
         let (_, committed) = prover.commit(poly).unwrap();
         let (v, _) = prover.prove(committed, &inner, &outer, b"t").unwrap();
         assert_eq!(v, value(&opening(&w, &r)));
+    }
+
+    /// The point of the evaluation proof weights the digits as the recomposition needs at every
+    /// set: by the evaluation proof's own tensor expansion, the element at index $`dE+e`$ gets
+    /// $`\mathrm{eq}(r,e)`$ times $`1/(B+1)`$ or $`B/(B+1)`$, and every other element 0, for a small
+    /// witness and for one that fills the set.
+    #[test]
+    fn the_point_selects_the_digits_at_every_set() {
+        let mut rng = TestRng(41);
+        let b = 1u64 << DIGIT_LOG;
+        let low = inv(b + 1);
+        let high = mul(b, low);
+        for size in [Size::P22, Size::P24, Size::P26, Size::P28, Size::P30] {
+            let c = super::super::params::chain(size, 2);
+            let (h, w) = (c.poly_height, c.poly_width);
+            let full = (h * w).trailing_zeros() as usize - 1;
+            for el in [2, full] {
+                let r: Vec<F2> = (0..el)
+                    .map(|_| F2::new(rng.residue(), rng.residue()))
+                    .collect();
+                let (inner, outer) = point_for(h, w, &r);
+                let to = |v: &[Element]| -> Vec<R> {
+                    v.iter()
+                        .map(|e| {
+                            let mut s = [0u64; D];
+                            ring::to_slots(e, &mut s);
+                            s
+                        })
+                        .collect()
+                };
+                let (ti, to_) = (
+                    super::super::round::expand(&to(&inner)),
+                    super::super::round::expand(&to(&outer)),
+                );
+                let weight = |idx: usize| {
+                    let (i, j) = (idx % h, idx / h);
+                    slot(&ti[i * D..(i + 1) * D], 0) * slot(&to_[j * D..(j + 1) * D], 0)
+                };
+                let elements = 1usize << el;
+                let eq = |e: usize| {
+                    (0..el).fold(F2::ONE, |acc, k| {
+                        acc * if (e >> k) & 1 == 1 {
+                            r[k]
+                        } else {
+                            r[k].one_minus()
+                        }
+                    })
+                };
+                let samples: Vec<usize> = if el == 2 {
+                    (0..h * w).take(64).collect()
+                } else {
+                    (0..200).map(|_| (rng.next() as usize) % (h * w)).collect()
+                };
+                for idx in samples {
+                    let want = if idx < elements {
+                        eq(idx).mul_base(low)
+                    } else if idx < 2 * elements {
+                        eq(idx - elements).mul_base(high)
+                    } else {
+                        F2::ZERO
+                    };
+                    assert_eq!(weight(idx), want, "{size:?}, {el} bits, index {idx}");
+                }
+            }
+        }
     }
 
     /// The cubic R1CS: a proof verifies and round trips; another input, context or system, a
@@ -687,7 +806,7 @@ mod tests {
             s.add_matrix(m).unwrap();
         }
         // M3 selects the last block of the witness.
-        s.add_matrix((0..rows).map(|i| (i, 1 + inputs + free + i, 1)).collect())
+        s.add_matrix((0..rows).map(|i| (i, 1 + inputs + free + i, 1)))
             .unwrap();
         let (c0, c1, c2) = (rng.residue(), rng.residue(), rng.residue());
         s.add_term(c0, &[0, 1, 2]).unwrap();
@@ -696,7 +815,7 @@ mod tests {
         // u = -(c0 M0z M1z M2z + c1 M0z M1z) / c2 with z = (1, x, r, 0).
         let mut w = r.clone();
         w.resize(witness, 0);
-        let v = s.products(&x, &w);
+        let v = s.products(&x, &w, rows);
         let ic2 = ring::inv(c2);
         for i in 0..rows {
             let p01 = mul(v[0][i], v[1][i]);
@@ -740,21 +859,34 @@ mod tests {
         let t = std::time::Instant::now();
         let pp = PublicParams::new(size, &[9u8; 32]).unwrap();
         let n_w = SLOTS / 2 * pp.rows() * pp.columns();
-        let mut rng = TestRng(31);
+        // Row i's choices, replayed from the seed for the witness and for each matrix, so that
+        // only the system and the witness are held.
+        let choices = || {
+            let mut rng = TestRng(31);
+            (0..n_w - 1).map(move |i| {
+                let (j, k) = (
+                    (rng.next() as usize) % (i + 1),
+                    (rng.next() as usize) % (i + 1),
+                );
+                (
+                    i,
+                    j,
+                    k,
+                    rng.residue(),
+                    rng.residue(),
+                    rng.residue(),
+                    rng.residue(),
+                )
+            })
+        };
         let mut w = vec![0u64; n_w];
-        w[0] = rng.residue();
-        let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
-        for i in 0..n_w - 1 {
-            let (j, k) = (
-                (rng.next() as usize) % (i + 1),
-                (rng.next() as usize) % (i + 1),
-            );
-            let (x0, x1, y0, y1) = (rng.residue(), rng.residue(), rng.residue(), rng.residue());
-            a.extend([(i, 1 + j, x0), (i, 0, x1)]);
-            b.extend([(i, 1 + k, y0), (i, 0, y1)]);
-            c.push((i, 2 + i, 1));
+        w[0] = 1;
+        for (i, j, k, x0, x1, y0, y1) in choices() {
             w[i + 1] = mul(ring::add(mul(x0, w[j]), x1), ring::add(mul(y0, w[k]), y1));
         }
+        let a = choices().flat_map(|(i, j, _, x0, x1, _, _)| [(i, 1 + j, x0), (i, 0, x1)]);
+        let b = choices().flat_map(|(i, _, k, _, _, y0, y1)| [(i, 1 + k, y0), (i, 0, y1)]);
+        let c = choices().map(|(i, ..)| (i, 2 + i, 1));
         let ccs = Ccs::r1cs(n_w - 1, 0, n_w, a, b, c).unwrap();
         eprintln!(
             "{set} setup {:.3} s, {} witness entries, {} rows",
@@ -778,6 +910,64 @@ mod tests {
         }
     }
 
+    /// An AIR (Fibonacci over 1000 steps) and a Plonkish system (PLONK's gate) prove and
+    /// verify, and another output or input is refused.
+    #[test]
+    fn air_and_plonkish_proofs() {
+        let pp = pp();
+        let mut prover = Prover::new(&pp);
+        let (s, x, w) = fibonacci(1000);
+        let proof = prover.prove_ccs(&s, &x, &w, b"air").unwrap();
+        verify_ccs(&pp, &s, &x, &proof, b"air").unwrap();
+        let mut y = x.clone();
+        y[2] = ring::add(y[2], 1);
+        assert_eq!(
+            verify_ccs(&pp, &s, &y, &proof, b"air"),
+            Err(Error::InvalidProof)
+        );
+        let p = plonk_cubic();
+        let proof = prover.prove_ccs(&p, &[35], &[3, 9, 27], b"plonk").unwrap();
+        verify_ccs(&pp, &p, &[35], &proof, b"plonk").unwrap();
+        assert_eq!(
+            verify_ccs(&pp, &p, &[36], &proof, b"plonk"),
+            Err(Error::InvalidProof)
+        );
+    }
+
+    /// The proofs of two statements are pinned by their FNV-1a hash, so that any change of the
+    /// proofs' bytes shows: the cubic R1CS, and an R1CS of 4000 rows that sets
+    /// $`3w_iw_{i+1}`$ against the constant column.
+    #[test]
+    fn proofs_are_pinned() {
+        let pp = pp();
+        let mut prover = Prover::new(&pp);
+        let fnv = |b: &[u8]| {
+            b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| {
+                (h ^ u64::from(x)).wrapping_mul(0x100_0000_01b3)
+            })
+        };
+        let proof = prover
+            .prove_ccs(&cubic(), &[35], &[3, 9, 27], b"pin")
+            .unwrap();
+        assert_eq!(
+            (proof.len(), fnv(proof.as_bytes())),
+            (112_156, 0x769d_e5aa_e676_5e86)
+        );
+        let w: Vec<u64> = (0..5000u64).map(|i| (i * i + 7) % 1000).collect();
+        let a = (0..4000).map(|i| (i, 1 + i, 3));
+        let b = (0..4000).map(|i| (i, 2 + i, 1));
+        let c: Vec<_> = (0..4000)
+            .map(|i| (i, 0, mul(mul(3, w[i]), w[i + 1])))
+            .collect();
+        let s = Ccs::r1cs(4000, 0, 5000, a, b, c).unwrap();
+        assert!(s.is_satisfied(&[], &w).unwrap());
+        let proof = prover.prove_ccs(&s, &[], &w, b"pin").unwrap();
+        assert_eq!(
+            (proof.len(), fnv(proof.as_bytes())),
+            (113_046, 0xa355_3dc4_325c_66b5)
+        );
+    }
+
     /// 100 inputs and two witness entries, so that the inputs set the width ($`n_w=128`$, two
     /// elements), and a term of 16 matrices: row 0 is $`(x_1+\dots+x_{100})w_0=w_1`$ and row 1 is
     /// $`w_0^{16}=2^{16}`$.
@@ -787,9 +977,7 @@ mod tests {
         let x: Vec<u64> = (0..100).map(|_| rng.residue()).collect();
         let total = x.iter().fold(0, |s, &v| ring::add(s, v));
         let mut s = Ccs::new(2, 100, 2).unwrap();
-        let sum = s
-            .add_matrix((1..=100).map(|c| (0, c, 1)).collect())
-            .unwrap();
+        let sum = s.add_matrix((1..=100).map(|c| (0, c, 1))).unwrap();
         let w0 = s.add_matrix(vec![(0, 101, 1)]).unwrap();
         let w1 = s.add_matrix(vec![(0, 102, 1)]).unwrap();
         let w0_row1 = s.add_matrix(vec![(1, 101, 1)]).unwrap();
@@ -825,13 +1013,13 @@ mod tests {
         assert_eq!(y * y, F2::from_base(3));
         let pp = pp();
         let mut prover = Prover::new(&pp);
-        let products = vec![vec![y], vec![y], vec![F2::from_base(3)]];
+        let products = Tables::Fields(vec![vec![y], vec![y], vec![F2::from_base(3)]]);
         let bytes = prove_unchecked(&mut prover, &s, &[], vec![y], products, b"").unwrap();
         assert_eq!(verify(&pp, &s, &[], &bytes, b""), Err(Error::InvalidProof));
         // The same prover with a residue witness that satisfies x^2 = 4 is accepted.
         let four = Ccs::r1cs(1, 0, 1, vec![(0, 1, 1)], vec![(0, 1, 1)], vec![(0, 0, 4)]).unwrap();
         let two = F2::from_base(2);
-        let products = vec![vec![two], vec![two], vec![F2::from_base(4)]];
+        let products = Tables::Fields(vec![vec![two], vec![two], vec![F2::from_base(4)]]);
         let bytes = prove_unchecked(&mut prover, &four, &[], vec![two], products, b"").unwrap();
         verify(&pp, &four, &[], &bytes, b"").unwrap();
     }

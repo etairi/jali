@@ -10,7 +10,9 @@ The proofs and transcripts of LNP22, LaBRADOR and RoKoko's evaluation proofs are
 ### Added
 
 - Proofs of customizable constraint systems (Setty, Thaler and Wahby, ePrint 2023/552) in
-  `rokoko`: `Ccs` (with `Ccs::r1cs`), `Prover::prove_ccs`, `verify_ccs` and `CcsProof`. A system
+  `rokoko`: `Ccs` (with the constructors `Ccs::r1cs`, `Ccs::air` for a trace with transition
+  polynomials and boundary cells, and `Ccs::plonkish` for gates over wired cells),
+  `Prover::prove_ccs`, `verify_ccs` and `CcsProof`. A system
   over Z<sub>q</sub>, q = 2<sup>50</sup> - 2687, captures R1CS, Plonkish and AIR constraints, so
   any NP relation after an arithmetization. A sumcheck front end in the manner of SuperSpartan
   reduces the statement to one evaluation of the committed witness, which RoKoko's evaluation
@@ -22,7 +24,9 @@ The proofs and transcripts of LNP22, LaBRADOR and RoKoko's evaluation proofs are
 
 ### Changed
 
-- `docs/encodings.md` lists RoKoko's transcript tags.
+- `docs/encodings.md` lists RoKoko's transcript tags, and the documentation states that the
+  feature `constant-time` does not cover RoKoko, whose provers run in variable time, as
+  LaBRADOR's do.
 
 ## [0.4.3] - 2026-12-25
 

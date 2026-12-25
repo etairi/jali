@@ -12,15 +12,15 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   access that depends on them: the Gaussian sampler and the rejection tests ([Gaussian
   sampling](#gaussian-sampling)), the products with secret polynomials, the modular arithmetic and
   the transforms, and the witness mapping (the next item). Not covered: the decoding and the
-  verifier, which see public data, the statement compiler, LaBRADOR, which is not zero-knowledge
-  here, the number of rejected attempts, which rejection sampling makes independent of the witness,
-  the checks of an invalid witness, which end in an error, and the compression of the commitment
-  (Power2Round, Decompose and the hints), whose inputs are values that an uncompressed proof sends:
-  the low part of the commitment, and the response to its randomness of an attempt that passed the
-  rejection tests. Moduli of $`2^{64}`$ or more and the transcript were not audited line by line,
-  beyond the run of the next item. A dudect screen of the sampler found no dependence on the
-  candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature none of this is
-  claimed, and the work on secrets may take variable time.
+  verifier, which see public data, the statement compiler, LaBRADOR and RoKoko, which are not
+  zero-knowledge here, the number of rejected attempts, which rejection sampling makes independent
+  of the witness, the checks of an invalid witness, which end in an error, and the compression of
+  the commitment (Power2Round, Decompose and the hints), whose inputs are values that an
+  uncompressed proof sends: the low part of the commitment, and the response to its randomness of an
+  attempt that passed the rejection tests. Moduli of $`2^{64}`$ or more and the transcript were not
+  audited line by line, beyond the run of the next item. A dudect screen of the sampler found no
+  dependence on the candidate on an AMD EPYC and, with DIT set, on an Apple M4. Without the feature
+  none of this is claimed, and the work on secrets may take variable time.
 - **Checked under Memcheck.** `tests/ctgrind.rs` (feature `ctgrind`, run by `tools/ctgrind.sh`, a
   CI job on x86-64 and AArch64 Linux) proves three relations in the plain mode and one in both
   modes under Valgrind's Memcheck: one with the forms that the witness mapping writes in bits (a

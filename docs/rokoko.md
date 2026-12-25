@@ -85,10 +85,25 @@ multiset of at most 16 matrix indices each. A public input $`x\in\mathbb Z_q^\el
 $`w`$ satisfy it if $`z=(1,x,w)`$ gives $`\sum_ic_i\bigcirc_{j\in S_i}M_jz=0`$, the products taken
 entry by entry. R1CS ($`Az\circ Bz=Cz`$, `Ccs::r1cs`), Plonkish and AIR constraints are instances,
 as the cited paper shows, so any NP relation can be proven after an arithmetization over
-$`\mathbb Z_q`$. The RoKoko paper sketches an R1CS SNARK from its functional-sumcheck relation (§1,
+$`\mathbb Z_q`$. Constructors build the systems of the usual descriptions:
+
+- `Ccs::r1cs` from the matrices $`A,B,C`$: the terms $`(1,\{A,B\})`$ and $`(-1,\{C\})`$.
+- `Ccs::air` from a trace of `steps` rows of `width` registers (the witness, by rows), transition
+  polynomials in the registers of a row and of the next one (variables $`j`$ and
+  $`\mathit{width}+j`$), and boundary cells, which the public inputs fix. Each transition
+  polynomial gets its own block of rows, with one selection matrix per variable it uses and one
+  for its constants, and the boundary one row each: $`|f|(\mathit{steps}-1)+|C|`$ rows.
+- `Ccs::plonkish` from gates over cells: each row wires its cells to entries of $`z`$, so that
+  cells wired to one entry are equal (the copy constraints, without a permutation argument), and
+  gives one selector per monomial of the gate. A monomial's selector scales the matrix of its first
+  cell, and its other cells share one selection matrix per column. PLONK's gate
+  $`q_La+q_Rb+q_Oc+q_Mab+q_C=0`$ is three cells and five monomials. The RoKoko paper sketches an R1CS SNARK from its functional-sumcheck relation (§1,
 with the verifier evaluating the multilinear extensions of the public matrices) and implements
 neither. This front end takes the polynomial-IOP route: the IOP of SuperSpartan (the cited paper,
 after Spartan, Setty, ePrint 2019/550) compiled with the evaluation proof above.
+
+A matrix entry takes 16 bytes (row and column in 32 bits, the value in 64), and `add_matrix`
+takes any iterator, so that a large system need not be held twice.
 
 **Packing.** The witness, padded with zeros to $`n_w=2^k`$ entries, at least 64 and $`\ell+1`$,
 is packed into $`E=n_w/64`$ ring elements: entry $`64e+j`$ is slot $`j`$ of element $`W_e`$. Each
@@ -183,7 +198,7 @@ each padded with zeros to a byte, which the verifier checks. A commitment's enco
   one.
 - The folding challenges have weight 22 (the reference's choice). The paper's §9.1 samples
   coefficients i.i.d. ternary with $`P(0)=1/3`$ and estimates the probability that a difference
-  of challenges is not invertible at about $`2^{-94}`$ by a heuristic of ALS20; that estimate is not
+  of challenges is not invertible at about $`2^{-94}`$ by a heuristic of ALS20. That estimate is not
   shown for weight-22 challenges.
 - The fine projection batches with two challenge vectors as the reference does. The knowledge
   error of the paper's Lemma 8 has a term $`(\log(\cdot)/q)^{n_{bat}}`$ with $`n_{bat}=2`$ here,
@@ -192,6 +207,9 @@ each padded with zeros to a byte, which the verifier checks. A commitment's enco
 - The transcript binds the statement. The reference's absorbs neither the evaluation point nor the
   value (checked in its code), so its proofs are bound to the commitment but not to the claim. No
   attack on it was carried out here.
+- **Variable time.** The feature `constant-time` does not cover RoKoko (`security.md`): its
+  provers, of evaluations and of constraint systems, run in variable time in every build, and
+  nothing is claimed about their timing.
 
 ## Departures from the paper and the reference
 
@@ -246,14 +264,26 @@ into words, and each nibble of a word looks up the 16 sums of its group of four 
 `vpermt2q`, the next columns' AES rounds interleaved with the lookups (about 20 ns per column
 on the Xeon, against 35 ns for drawing the bytes and combining them by byte tables).
 
-Proofs of constraint systems, at `p-22` with a random arithmetic circuit that fills the set
-(`ccs_proof::tests::bench`: $`2^{20}`$ witness entries and $`2^{20}-1`$ R1CS rows of five entries,
-each row setting an entry to the product of two affine functions of earlier ones), on the Apple
-M4, one thread, alternating with runs of the evaluation proof, load 5.1 to 8.4 from other jobs,
-rustc 1.101.0, 25 December 2026, six runs each: proving took 0.40 to 0.49 s and verifying 70 to
-74 ms (one run 207 ms), with proofs of 113,693 bytes. The evaluation proof of a random polynomial
-of the set took 0.089 to 0.124 s to commit, 0.137 to 0.144 s to prove (one run 0.403 s) and 4.0
-to 5.7 ms to verify, with 109,443 bytes. The front end adds about 0.2 s to proving and 4.2 KB to
-the proof, and most of the verifier's time is the evaluation of the 5.2 million matrix entries at
-the sumcheck's point, about 13 ns per entry, linear in the statement as for any verifier that
-reads an unstructured system.
+Proofs of constraint systems (`ccs_proof::tests::bench`), with a random arithmetic circuit that
+fills the set: row $`i`$ of the R1CS sets $`w_{i+1}=(aw_j+b)(cw_k+d)`$ for random $`j,k\le i`$ and
+coefficients, $`n_w-1`$ rows of five entries over $`n_w`$ witness entries. On the Xeon, one
+thread, load 1.0 to 1.6, rustc 1.101.0, 25 December 2026, three runs at `p-22` and `p-24`, two at
+`p-26` and one at `p-28` and `p-30`, beside the evaluation proof of a random polynomial of the
+set, with the peak memory of the process (the system included, 16 bytes per entry):
+
+| Set | Rows and witness entries | Prove (s) | Verify (ms) | Proof (bytes) | Peak (GB) | Evaluation proof alone: commit, prove (s), verify (ms), peak (GB) |
+|---|---|---|---|---|---|---|
+| p-22 | $`2^{20}`$ | 0.51-0.70 | 117-121 | 113,635 | 0.25 | 0.04, 0.15-0.17, 3.7-4.3, 0.18 |
+| p-24 | $`2^{22}`$ | 1.97-2.60 | 457-468 | 113,826 | 0.78 | 0.15-0.16, 0.27-0.28, 3.7-4.2, 0.46 |
+| p-26 | $`2^{24}`$ | 8.55-10.9 | 1,856-1,925 | 119,410 | 2.85 | 0.55-0.58, 0.78-0.79, 5.1, 1.47 |
+| p-28 | $`2^{26}`$ | 46.7 | 7,436 | 119,677 | 10.8 | 2.28, 1.98, 5.0, 4.97 |
+| p-30 | $`2^{28}`$ | 198 | 30,588 | 119,900 | 42.7 | 9.01, 6.24, 6.4, 18.4 |
+
+On the Apple M4, one thread, load 5.7 to 9.2 from other jobs, alternating with the evaluation
+proof, six runs each: proving took 0.34 to 0.44 s at `p-22` and 1.19 to 1.54 s at `p-24`, and
+verifying 70 ms and 266 to 268 ms, against 0.085 to 0.093 s to commit and 0.134 to 0.140 s to
+prove for the evaluation proof alone at `p-22`, and 0.35 to 0.37 s and 0.25 to 0.28 s at
+`p-24`. The front end's share of proving grows with the set (not profiled), and the verifier's
+time beyond the evaluation proof is the evaluation of the system's entries at the sumcheck's
+point, linear in the system: about 23 ns per entry on the Xeon at `p-30`, 13 ns on the M4 at
+`p-22`, as for any verifier that reads an unstructured system.

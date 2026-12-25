@@ -1,7 +1,8 @@
 //! Customizable constraint systems over $`\mathbb Z_q`$ (Setty, Thaler and Wahby,
 //! "Customizable constraint systems for succinct arguments"): the statements of
-//! [`super::Prover::prove_ccs`]. They capture R1CS ([`Ccs::r1cs`]), Plonkish and AIR
-//! constraints, so any NP relation, after an arithmetization over $`\mathbb Z_q`$.
+//! [`super::Prover::prove_ccs`]. They capture R1CS ([`Ccs::r1cs`]), AIR ([`Ccs::air`]) and
+//! Plonkish ([`Ccs::plonkish`]) constraints, so any NP relation, after an arithmetization over
+//! $`\mathbb Z_q`$.
 use super::ring::{Q, add, mul};
 use crate::{
     Error,
@@ -24,14 +25,15 @@ const MAX_DIMENSION: usize = 1 << 30;
 /// Matrices are sparse: entries $`(\text{row},\text{column},\text{value})`$ with the column an
 /// index of $`z`$ (0 for the constant 1, then the input, then the witness) and the value a
 /// residue. An R1CS $`Az\circ Bz=Cz`$ is the system of the matrices $`A,B,C`$ and the terms
-/// $`(1,\{A,B\})`$ and $`(-1,\{C\})`$.
+/// $`(1,\{A,B\})`$ and $`(-1,\{C\})`$ ([`Ccs::r1cs`]). [`Ccs::air`] and [`Ccs::plonkish`] build
+/// the systems of AIR and Plonkish descriptions.
 #[derive(Clone, Debug)]
 pub struct Ccs {
     rows: usize,
     inputs: usize,
     witness: usize,
-    /// Nonzero entries, sorted by row and column, without repetition.
-    matrices: Vec<Vec<(usize, usize, u64)>>,
+    /// Nonzero entries (row, column, value), sorted by row and column, without repetition.
+    matrices: Vec<Vec<(u32, u32, u64)>>,
     terms: Vec<(u64, Vec<usize>)>,
     /// [`Ccs::digest`], computed once.
     digest: OnceLock<[u8; 32]>,
@@ -84,9 +86,9 @@ impl Ccs {
         rows: usize,
         inputs: usize,
         witness: usize,
-        a: Vec<(usize, usize, u64)>,
-        b: Vec<(usize, usize, u64)>,
-        c: Vec<(usize, usize, u64)>,
+        a: impl IntoIterator<Item = (usize, usize, u64)>,
+        b: impl IntoIterator<Item = (usize, usize, u64)>,
+        c: impl IntoIterator<Item = (usize, usize, u64)>,
     ) -> Result<Self, Error> {
         let mut s = Self::new(rows, inputs, witness)?;
         let (a, b, c) = (s.add_matrix(a)?, s.add_matrix(b)?, s.add_matrix(c)?);
@@ -95,12 +97,161 @@ impl Ccs {
         Ok(s)
     }
 
-    /// Add the matrix of `entries` and return its index. Zero values are dropped. Fails with
-    /// [`Error::Index`] for an entry outside the matrix, with [`Error::Encoding`] for a value
-    /// that is not a residue, and with [`Error::Parameter`] for two entries at one place.
-    pub fn add_matrix(&mut self, entries: Vec<(usize, usize, u64)>) -> Result<usize, Error> {
+    /// An AIR (algebraic intermediate representation) of `steps` rows of `width` registers.
+    /// The witness is the trace by rows, register $`j`$ of row $`i`$ at witness entry
+    /// $`i\cdot\mathit{width}+j`$. Every transition polynomial $`f_l`$ vanishes on each pair of
+    /// consecutive rows, $`f_l(W_i,W_{i+1})=0`$ for $`i<\mathit{steps}-1`$, and public input
+    /// $`k`$ is the cell `boundary[k]` (row, register). A transition polynomial is a list of
+    /// monomials (coefficient, multiset of variables) in $`2\cdot\mathit{width}`$ variables:
+    /// variable $`j<\mathit{width}`$ is register $`j`$ of the row, variable
+    /// $`\mathit{width}+j`$ register $`j`$ of the next row, and a monomial without variables is a
+    /// constant. The system has $`|f|(\mathit{steps}-1)+|\mathit{boundary}|`$ rows. Fails with
+    /// [`Error::Dimension`] for fewer than two steps or no register, with [`Error::Index`] for a
+    /// variable or a boundary cell outside the trace, with [`Error::Encoding`] for a coefficient
+    /// that is not a residue, and with [`Error::Parameter`] for a monomial of more than
+    /// [`MAX_CCS_DEGREE`] variables.
+    pub fn air(
+        steps: usize,
+        width: usize,
+        transitions: &[Vec<(u64, Vec<usize>)>],
+        boundary: &[(usize, usize)],
+    ) -> Result<Self, Error> {
+        if steps < 2 || width == 0 {
+            return Err(Error::Dimension);
+        }
+        let trace = steps.checked_mul(width).ok_or(Error::Dimension)?;
+        let transition_rows = (steps - 1)
+            .checked_mul(transitions.len())
+            .ok_or(Error::Dimension)?;
+        let rows = transition_rows
+            .checked_add(boundary.len())
+            .ok_or(Error::Dimension)?;
+        let mut s = Self::new(rows, boundary.len(), trace)?;
+        let inputs = boundary.len();
+        let cell = |i: usize, j: usize| 1 + inputs + i * width + j;
+        for (l, f) in transitions.iter().enumerate() {
+            let row = |i: usize| l * (steps - 1) + i;
+            // One selection matrix per variable that f_l uses, and one for its constants.
+            let mut chosen: Vec<Option<usize>> = vec![None; 2 * width];
+            let mut constant = None;
+            for (c, vars) in f {
+                if vars.iter().any(|&v| v >= 2 * width) {
+                    return Err(Error::Index);
+                }
+                let mut set = Vec::with_capacity(vars.len().max(1));
+                if vars.is_empty() {
+                    let j = match constant {
+                        Some(j) => j,
+                        None => {
+                            let j = s.add_matrix((0..steps - 1).map(|i| (row(i), 0, 1)))?;
+                            constant = Some(j);
+                            j
+                        }
+                    };
+                    set.push(j);
+                }
+                for &v in vars {
+                    let j = match chosen[v] {
+                        Some(j) => j,
+                        None => {
+                            let (next, register) = (v / width, v % width);
+                            let j = s.add_matrix(
+                                (0..steps - 1).map(|i| (row(i), cell(i + next, register), 1)),
+                            )?;
+                            chosen[v] = Some(j);
+                            j
+                        }
+                    };
+                    set.push(j);
+                }
+                s.add_term(*c, &set)?;
+            }
+        }
+        if !boundary.is_empty() {
+            if boundary.iter().any(|&(i, j)| i >= steps || j >= width) {
+                return Err(Error::Index);
+            }
+            // Row transition_rows + k: W_{i_k, j_k} - x_k = 0.
+            let entries = boundary.iter().enumerate().flat_map(|(k, &(i, j))| {
+                [
+                    (transition_rows + k, cell(i, j), 1),
+                    (transition_rows + k, 1 + k, Q - 1),
+                ]
+            });
+            let j = s.add_matrix(entries)?;
+            s.add_term(1, &[j])?;
+        }
+        Ok(s)
+    }
+
+    /// A Plonkish system of gates over `columns` cells per row. Row $`i`$ is `rows[i]`: its
+    /// cells, cell $`c`$ being entry `cells[c]` of $`z=(1,x,w)`$, so that cells wired to one entry
+    /// are equal (the copy constraints), and one selector per monomial. It asserts
+    /// $`\sum_ls_l(i)\prod_{c\in M_l}z_{\mathit{cells}(i,c)}=0`$ for the `monomials` $`M_l`$,
+    /// multisets of cells, empty for a constant. PLONK's gate
+    /// $`q_La+q_Rb+q_Oc+q_Mab+q_C=0`$ is three cells and the monomials $`\{a\}`$, $`\{b\}`$,
+    /// $`\{c\}`$, $`\{a,b\}`$ and $`\{\}`$. Fails with [`Error::Dimension`] for no row, a row of
+    /// another number of cells or selectors, or the sizes of [`Ccs::new`], with [`Error::Index`]
+    /// for a cell index of no column or a cell outside $`z`$, with [`Error::Encoding`] for a
+    /// selector that is not a residue, and with [`Error::Parameter`] for a monomial of more than
+    /// [`MAX_CCS_DEGREE`] cells.
+    pub fn plonkish(
+        inputs: usize,
+        witness: usize,
+        columns: usize,
+        monomials: &[Vec<usize>],
+        rows: &[(Vec<usize>, Vec<u64>)],
+    ) -> Result<Self, Error> {
+        if rows
+            .iter()
+            .any(|(cells, sel)| cells.len() != columns || sel.len() != monomials.len())
+        {
+            return Err(Error::Dimension);
+        }
+        if monomials.iter().flatten().any(|&c| c >= columns) {
+            return Err(Error::Index);
+        }
+        let mut s = Self::new(rows.len(), inputs, witness)?;
+        // Selection matrices of the cells, made when a monomial needs one.
+        let mut cell_matrix: Vec<Option<usize>> = vec![None; columns];
+        for (l, monomial) in monomials.iter().enumerate() {
+            // The monomial's selector scales its first factor (or the constant column).
+            let first = s.add_matrix(rows.iter().enumerate().map(|(i, (cells, sel))| {
+                let column = monomial.first().map_or(0, |&c| cells[c]);
+                (i, column, sel[l])
+            }))?;
+            let mut set = vec![first];
+            for &c in monomial.iter().skip(1) {
+                let j = match cell_matrix[c] {
+                    Some(j) => j,
+                    None => {
+                        let j = s.add_matrix(
+                            rows.iter()
+                                .enumerate()
+                                .map(|(i, (cells, _))| (i, cells[c], 1)),
+                        )?;
+                        cell_matrix[c] = Some(j);
+                        j
+                    }
+                };
+                set.push(j);
+            }
+            s.add_term(1, &set)?;
+        }
+        Ok(s)
+    }
+
+    /// Add the matrix of `entries` (row, column, value), in any order, and return its index.
+    /// Zero values are dropped, and each entry takes 16 bytes. Fails with [`Error::Index`] for an
+    /// entry outside the matrix, with [`Error::Encoding`] for a value that is not a residue, and
+    /// with [`Error::Parameter`] for two entries at one place.
+    pub fn add_matrix(
+        &mut self,
+        entries: impl IntoIterator<Item = (usize, usize, u64)>,
+    ) -> Result<usize, Error> {
         let columns = self.columns();
-        let mut m = Vec::with_capacity(entries.len());
+        let entries = entries.into_iter();
+        let mut m = Vec::with_capacity(entries.size_hint().0);
         for (row, column, value) in entries {
             if row >= self.rows || column >= columns {
                 return Err(Error::Index);
@@ -109,13 +260,16 @@ impl Ccs {
                 return Err(Error::Encoding);
             }
             if value != 0 {
-                m.push((row, column, value));
+                // Below 2^30, so 32 bits hold them.
+                m.push((row as u32, column as u32, value));
             }
         }
         m.sort_unstable_by_key(|&(r, c, _)| (r, c));
         if m.windows(2).any(|p| (p[0].0, p[0].1) == (p[1].0, p[1].1)) {
             return Err(Error::Parameter("two entries of a matrix at one place"));
         }
+        // An iterator of unknown length leaves the room of its growth.
+        m.shrink_to_fit();
         self.matrices.push(m);
         self.digest = OnceLock::new();
         Ok(self.matrices.len() - 1)
@@ -176,10 +330,10 @@ impl Ccs {
     /// residue.
     pub fn is_satisfied(&self, inputs: &[u64], witness: &[u64]) -> Result<bool, Error> {
         self.check_assignment(inputs, witness)?;
-        Ok(self.satisfied_by(&self.products(inputs, witness)))
+        Ok(self.satisfied_by(&self.products(inputs, witness, self.rows)))
     }
 
-    pub(crate) fn matrix(&self, j: usize) -> &[(usize, usize, u64)] {
+    pub(crate) fn matrix(&self, j: usize) -> &[(u32, u32, u64)] {
         &self.matrices[j]
     }
 
@@ -197,8 +351,10 @@ impl Ccs {
         Ok(())
     }
 
-    /// The products $`M_jz`$, one vector of $`m`$ residues per matrix.
-    pub(crate) fn products(&self, inputs: &[u64], witness: &[u64]) -> Vec<Vec<u64>> {
+    /// The products $`M_jz`$, one vector of residues per matrix, padded with zeros to `len`
+    /// entries ($`m`$ or more).
+    pub(crate) fn products(&self, inputs: &[u64], witness: &[u64], len: usize) -> Vec<Vec<u64>> {
+        debug_assert!(len >= self.rows);
         let z = |c: usize| match c {
             0 => 1,
             c if c <= self.inputs => inputs[c - 1],
@@ -207,9 +363,10 @@ impl Ccs {
         self.matrices
             .iter()
             .map(|m| {
-                let mut v = vec![0u64; self.rows];
+                let mut v = vec![0u64; len];
                 for &(row, column, value) in m {
-                    v[row] = add(v[row], mul(value, z(column)));
+                    let row = row as usize;
+                    v[row] = add(v[row], mul(value, z(column as usize)));
                 }
                 v
             })
@@ -246,8 +403,8 @@ impl Ccs {
                 for chunk in m.chunks(4096) {
                     buf.clear();
                     for &(row, column, value) in chunk {
-                        buf.extend_from_slice(&le32(row));
-                        buf.extend_from_slice(&le32(column));
+                        buf.extend_from_slice(&row.to_le_bytes());
+                        buf.extend_from_slice(&column.to_le_bytes());
                         buf.extend_from_slice(&value.to_le_bytes()[..7]);
                     }
                     t.absorb(&buf);
@@ -279,6 +436,90 @@ pub(crate) mod tests {
         let b = vec![(0, 2, 1), (1, 2, 1), (2, 0, 1)];
         let c = vec![(0, 3, 1), (1, 4, 1), (2, 1, 1)];
         Ccs::r1cs(3, 1, 3, a, b, c).unwrap()
+    }
+
+    /// Fibonacci as an AIR: registers $`(F_i,F_{i+1})`$, transitions $`a'=b`$ and $`b'=a+b`$,
+    /// and the boundary $`F_0=F_1=1`$ and the output.
+    pub(crate) fn fibonacci(steps: usize) -> (Ccs, Vec<u64>, Vec<u64>) {
+        let transitions = vec![
+            vec![(1, vec![2]), (Q - 1, vec![1])],
+            vec![(1, vec![3]), (Q - 1, vec![0]), (Q - 1, vec![1])],
+        ];
+        let boundary = [(0, 0), (0, 1), (steps - 1, 1)];
+        let s = Ccs::air(steps, 2, &transitions, &boundary).unwrap();
+        let mut trace = vec![1u64, 1];
+        for i in 1..steps {
+            let (a, b) = (trace[2 * i - 2], trace[2 * i - 1]);
+            trace.extend([b, add(a, b)]);
+        }
+        let inputs = vec![1, 1, trace[2 * steps - 1]];
+        (s, inputs, trace)
+    }
+
+    /// PLONK's gate: $`x\cdot x=s`$, $`s\cdot x=u`$, $`u+x+5=y`$ over $`z=(1,y,x,s,u)`$.
+    pub(crate) fn plonk_cubic() -> Ccs {
+        let monomials = vec![vec![0], vec![1], vec![2], vec![0, 1], vec![]];
+        let rows = vec![
+            (vec![2, 2, 3], vec![0, 0, Q - 1, 1, 0]),
+            (vec![3, 2, 4], vec![0, 0, Q - 1, 1, 0]),
+            (vec![4, 2, 1], vec![1, 1, Q - 1, 0, 5]),
+        ];
+        Ccs::plonkish(1, 3, 3, &monomials, &rows).unwrap()
+    }
+
+    /// The constructors' systems hold exactly for their assignments.
+    #[test]
+    fn air_and_plonkish_systems() {
+        let (s, x, w) = fibonacci(20);
+        assert_eq!((s.rows(), s.inputs(), s.witness_len()), (2 * 19 + 3, 3, 40));
+        assert!(s.is_satisfied(&x, &w).unwrap());
+        let mut wrong = x.clone();
+        wrong[2] = add(wrong[2], 1);
+        assert!(!s.is_satisfied(&wrong, &w).unwrap());
+        let mut bad = w.clone();
+        bad[21] = add(bad[21], 1);
+        assert!(!s.is_satisfied(&x, &bad).unwrap());
+        // A counter with a constant and a square: a' = a + 1, b' = b^2.
+        let t = Ccs::air(
+            4,
+            2,
+            &[
+                vec![(1, vec![2]), (Q - 1, vec![0]), (Q - 1, vec![])],
+                vec![(1, vec![3]), (Q - 1, vec![1, 1])],
+            ],
+            &[(0, 1)],
+        )
+        .unwrap();
+        assert!(t.is_satisfied(&[3], &[0, 3, 1, 9, 2, 81, 3, 6561]).unwrap());
+        assert!(!t.is_satisfied(&[3], &[0, 3, 1, 9, 2, 81, 4, 6561]).unwrap());
+        assert_eq!(Ccs::air(1, 2, &[], &[(0, 0)]).err(), Some(Error::Dimension));
+        assert_eq!(
+            Ccs::air(3, 2, &[vec![(1, vec![4])]], &[]).err(),
+            Some(Error::Index)
+        );
+        assert_eq!(Ccs::air(3, 2, &[], &[(3, 0)]).err(), Some(Error::Index));
+        assert!(matches!(
+            Ccs::air(3, 2, &[vec![(1, vec![0; 17])]], &[]),
+            Err(Error::Parameter(_))
+        ));
+
+        let p = plonk_cubic();
+        assert!(p.is_satisfied(&[35], &[3, 9, 27]).unwrap());
+        assert!(!p.is_satisfied(&[36], &[3, 9, 27]).unwrap());
+        assert!(!p.is_satisfied(&[35], &[3, 9, 26]).unwrap());
+        let monomials = vec![vec![0, 1]];
+        assert_eq!(
+            Ccs::plonkish(0, 2, 2, &monomials, &[(vec![1, 2], vec![])]).err(),
+            Some(Error::Dimension)
+        );
+        assert_eq!(
+            Ccs::plonkish(0, 2, 2, &[vec![2]], &[(vec![1, 2], vec![1])]).err(),
+            Some(Error::Index)
+        );
+        assert_eq!(
+            Ccs::plonkish(0, 2, 2, &monomials, &[(vec![1, 3], vec![1])]).err(),
+            Some(Error::Index)
+        );
     }
 
     /// Satisfaction, and the refusals of malformed systems and assignments.
