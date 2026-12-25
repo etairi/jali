@@ -15,7 +15,12 @@ The proofs and transcripts are those of 0.4.4.
   re-exports them under the paths of 0.4.4, each proof system behind its feature, so that code
   naming `jali::…` builds unchanged. The internals of the base that the proof systems share are
   public in `jali-core` but hidden from its documentation and not part of its stable API, so the
-  crates of the workspace depend on each other at exact versions.
+  crates of the workspace depend on each other at exact versions. The exception to the paths of
+  0.4.4 is RoKoko's polynomial commitment, below.
+- RoKoko's polynomial commitment is a part of its proofs of constraint systems and no longer an
+  interface of its own: `rokoko::Prover::commit`, `Prover::prove`, `rokoko::verify`,
+  `Commitment`, `Committed`, `Proof`, `Element` and `COEFFICIENT_BOUND` are no longer public.
+  `Prover::prove_ccs`, `verify_ccs` and their proofs are unchanged.
 - The proof systems are features, on by default: `lnp` for LNP22 and its statement compiler (the
   modules `abdlop`, `dcompress`, `lin`, `lnp`, `params`, `quad`, `quad_eval`, `quad_many`,
   `statement`, `tbox` and `codec::proof`), `labrador` and `rokoko`. A dependent with

@@ -1,11 +1,13 @@
 # RoKoko
 
-The module `jali::rokoko` implements the polynomial commitment of RoKoko (Klooß, Lai, Nguyen,
-Osadnik and Tucci, "RoKoko: Lattice-based Succinct Arguments, a Committed Refinement", ePrint
-2026/575) with the parameter sets of the authors' implementation
-(`github.com/lattice-arguments/rokoko`, commit `b2a29ce`, called the reference below), and on it
+The crate `jali-rokoko` (the module `jali::rokoko`) implements RoKoko (Klooß, Lai, Nguyen, Osadnik
+and Tucci, "RoKoko: Lattice-based Succinct Arguments, a Committed Refinement", ePrint 2026/575):
 proofs of customizable constraint systems, which express any NP relation
-([Proofs of constraint systems](#proofs-of-constraint-systems)). The code is written from the
+([Proofs of constraint systems](#proofs-of-constraint-systems)), on RoKoko's polynomial
+commitment with the parameter sets of the authors' implementation
+(`github.com/lattice-arguments/rokoko`, commit `b2a29ce`, called the reference below). The
+commitment and its evaluation proofs are a part of these proofs: the crate does not export
+them. The code is written from the
 paper and from notes on the reference's behaviour, not translated from it. This note describes
 the protocols as implemented, their transcripts and encodings, their security notes, where they
 depart from the paper and the reference, and their measurements.
@@ -24,8 +26,9 @@ $`2^{30}`$ in magnitude, given by its $`128hw`$ coefficients (element $`(i,j)`$ 
 $`(x_{in},x_{out})\in\mathcal R_q^{\log_2h}\times\mathcal R_q^{\log_2w}`$ is
 $`t=\mathrm{tensor}(x_{in})^TP\,\mathrm{tensor}(x_{out})`$, with
 $`\mathrm{tensor}(x)=\bigotimes_i(1-x_i,x_i)`$ and the first layer the most significant bit of
-the index. `Prover::commit` commits to $`P`$, `Prover::prove` proves $`t`$ at a point, and
-`verify` checks the proof against the commitment.
+the index. Inside the crate, `Prover::commit` commits to $`P`$, `Prover::prove` proves $`t`$ at a
+point, and `verify` checks the proof against the commitment, which the proofs of constraint
+systems call.
 
 What is committed is the matrix $`W\in\mathcal R_q^{2h\times w}`$ of the two digits of $`P`$ in base
 $`B=2^{16}`$ (row $`2i+d`$ holds digit $`d`$ of row $`i`$), and the first round opens $`W`$ at

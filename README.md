@@ -9,10 +9,10 @@ variables with norm bounds, degree lowering, modulus lifting with carries, const
 several moduli, ℓ<sub>∞</sub> bounds and subring variables. An optional straight-line
 extractable mode adds Katsumata's transform, so that an extractor holding a trapdoor recovers the
 witness from a single proof, without rewinding. A separate module implements LaBRADOR (Beullens
-and Seiler), a succinct proof system for dot-product constraints, which is not zero knowledge,
-and another RoKoko (Klooß, Lai, Nguyen, Osadnik and Tucci): a polynomial commitment with proofs
-of evaluation of about 110 KB, and on it proofs of customizable constraint systems, which express
-any NP relation (R1CS, Plonkish, AIR), of about 114 KB. Neither is zero knowledge.
+and Seiler), a succinct proof system for dot-product constraints, and another RoKoko (Klooß,
+Lai, Nguyen, Osadnik and Tucci): proofs of customizable constraint systems, which express any NP
+relation (R1CS, Plonkish, AIR), of about 114 KB, on a polynomial commitment that is a part of
+them. Neither is zero knowledge.
 
 ## Status
 
@@ -354,7 +354,7 @@ LaBRADOR's proofs take 0.47 to 0.52 and 0.46 to 0.55 on the M4, and 0.16 to 0.21
 on the EPYC (one thread, the least of 6 to 12 runs, alternating with those of 0.4.1, rustc 1.100,
 24 December 2026, both machines under other load).
 
-RoKoko's polynomial commitment (module `rokoko`, `docs/rokoko.md`), against the authors'
+RoKoko's evaluation proof, which its proofs of constraint systems run on (`docs/rokoko.md`), against the authors'
 implementation from 2<sup>22</sup> to 2<sup>30</sup> coefficients on an Intel Xeon Platinum 8581C
 with AVX-512 IFMA (medians of three runs): committing takes 0.57 to 0.91 of its time, proving
 0.84 to 1.11 (its time counting a check of its claims, 4 ms to 1 s, and 0.96 to 1.14 without

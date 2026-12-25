@@ -1,26 +1,19 @@
 //! RoKoko (Klooß, Lai, Nguyen, Osadnik and Tucci, "RoKoko: Lattice-based Succinct Arguments, a
-//! Committed Refinement", ePrint 2026/575): a polynomial commitment whose prover runs in linear
-//! time and whose proofs and verifier are polylogarithmic, by recursive split-and-fold rounds
-//! with sumchecks over $`\mathcal R_q=\mathbb Z_q[X]/(X^{128}+1)`$, $`q=2^{50}-2687`$.
+//! Committed Refinement", ePrint 2026/575): succinct proofs that a witness satisfies a
+//! customizable constraint system over $`\mathbb Z_q`$, $`q=2^{50}-2687`$ ([`Ccs`]: R1CS,
+//! Plonkish and AIR constraints, so any NP relation after an arithmetization).
+//! [`Prover::prove_ccs`] proves and [`verify_ccs`] checks a proof.
 //!
-//! **Not zero knowledge, and the commitment does not hide.** The paper claims neither: the
-//! commitment and the proof reveal information about the polynomial. Use it where the
-//! polynomial may leak, or behind a zero-knowledge layer.
+//! **Not zero knowledge.** The paper claims none: the proof reveals information about the
+//! witness, and the commitment inside it does not hide. Use it where the witness may leak, or
+//! behind a zero-knowledge layer.
 //!
-//! A polynomial is a matrix $`P\in\mathcal R_q^{h\times w}`$ of ring elements with coefficients
-//! of magnitude below $`2^{30}`$ ([`COEFFICIENT_BOUND`]), given by its coefficients: $`hw\cdot128`$
-//! residues, element $`(i,j)`$ at `[(j * h + i) * 128..]` ([`PublicParams::rows`] and
-//! [`PublicParams::columns`] give $`h`$ and $`w`$). Its evaluation at a point
-//! $`(x_{in},x_{out})\in\mathcal R_q^{\log_2h}\times\mathcal R_q^{\log_2w}`$ is
-//! $`t=\mathrm{tensor}(x_{in})^TP\,\mathrm{tensor}(x_{out})`$ with
-//! $`\mathrm{tensor}(x)=\bigotimes_i(1-x_i,x_i)`$, the first layer the most significant bit of
-//! the index. [`Prover::commit`] commits to a polynomial, [`Prover::prove`] proves its
-//! evaluation at a point, and [`verify`] checks the proof against the commitment.
-//!
-//! On the commitment, [`Prover::prove_ccs`] proves that a witness satisfies a customizable
-//! constraint system over $`\mathbb Z_q`$ ([`Ccs`]: R1CS, Plonkish and AIR constraints, so any NP
-//! relation after an arithmetization), and [`verify_ccs`] checks the proof: a sumcheck front end
-//! reduces the statement to one evaluation of the committed witness.
+//! The prover commits to the witness with RoKoko's polynomial commitment over
+//! $`\mathcal R_q=\mathbb Z_q[X]/(X^{128}+1)`$, a sumcheck front end reduces the statement to one
+//! evaluation of the committed witness, and the evaluation proof proves it by recursive
+//! split-and-fold rounds with sumchecks: the prover runs in linear time, and the proof and the
+//! verifier are polylogarithmic in the size of the witness. The commitment and its evaluation
+//! proofs are parts of this proof and not an interface of their own.
 //!
 //! The parameter sets ([`Size`], $`2^{22}`$ to $`2^{30}`$ coefficients) are those of the
 //! reference implementation (`lattice-arguments/rokoko`), whose norm bounds are its measured
@@ -62,8 +55,10 @@ pub use jali_core::Error;
 ))]
 use jali_core::simd;
 use jali_core::{codec, math, rand, transcript, vectorize};
+#[cfg(test)]
+use params::COEFFICIENT_BOUND;
 use params::Chain;
-pub use params::{COEFFICIENT_BOUND, Size};
+pub use params::Size;
 
 /// The modulus $`q=2^{50}-2687`$.
 pub const MODULUS: u64 = ring::Q;
@@ -72,7 +67,7 @@ pub const MODULUS: u64 = ring::Q;
 pub const DEGREE: usize = ring::D;
 
 /// A ring element by its coefficients, residues below [`MODULUS`].
-pub type Element = [u64; DEGREE];
+pub(crate) type Element = [u64; DEGREE];
 
 /// Bytes per residue in the encodings.
 const RESIDUE_BYTES: usize = 7;
@@ -128,7 +123,7 @@ impl PublicParams {
 
 /// A commitment to a polynomial: the root of its recursive commitment.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Commitment {
+pub(crate) struct Commitment {
     root: Vec<R>,
 }
 
@@ -172,7 +167,7 @@ impl Commitment {
 }
 
 /// The prover's state for a committed polynomial, which [`Prover::prove`] consumes.
-pub struct Committed {
+pub(crate) struct Committed {
     size: Size,
     pp_seed: [u8; 32],
     state: chain::Committed,
@@ -180,7 +175,7 @@ pub struct Committed {
 
 /// A RoKoko proof: the encoding of `docs/rokoko.md`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proof {
+pub(crate) struct Proof {
     bytes: Vec<u8>,
 }
 
@@ -202,11 +197,6 @@ impl Proof {
     /// The length of the encoding in bytes.
     pub fn len(&self) -> usize {
         self.bytes.len()
-    }
-
-    /// Whether the encoding is empty (never, for a proof that [`Prover::prove`] made).
-    pub fn is_empty(&self) -> bool {
-        self.bytes.is_empty()
     }
 }
 
@@ -260,8 +250,11 @@ impl<'a> Prover<'a> {
 
     /// Commit to the polynomial of `coefficients` (residues), which the state keeps. Fails with
     /// [`Error::Dimension`] if there are not [`PublicParams::coefficients`] of them, and with
-    /// [`Error::Witness`] if one is not a residue of magnitude below [`COEFFICIENT_BOUND`].
-    pub fn commit(&mut self, coefficients: Vec<u64>) -> Result<(Commitment, Committed), Error> {
+    /// [`Error::Witness`] if one is not a residue of magnitude below `params::COEFFICIENT_BOUND`.
+    pub(crate) fn commit(
+        &mut self,
+        coefficients: Vec<u64>,
+    ) -> Result<(Commitment, Committed), Error> {
         let state = chain::commit(&self.pp.chain, &mut self.keys, coefficients)?;
         let commitment = Commitment {
             root: state.root.clone(),
@@ -280,7 +273,7 @@ impl<'a> Prover<'a> {
     /// [`Error::Dimension`] if the point has not $`\log_2h`$ and $`\log_2w`$ elements, with
     /// [`Error::Encoding`] if a coefficient of the point is not a residue, and with
     /// [`Error::Randomness`] in the unlikely case that a challenge is not found.
-    pub fn prove(
+    pub(crate) fn prove(
         &mut self,
         committed: Committed,
         inner: &[Element],
@@ -313,7 +306,8 @@ impl Prover<'_> {
     /// a power of two of at least 64 and $`\ell+1`$ (`docs/rokoko.md`). Fails with
     /// [`Error::Dimension`] for an assignment of other lengths or a witness too large for the
     /// set, with [`Error::Encoding`] for a value that is not a residue, with [`Error::Witness`]
-    /// if the assignment does not satisfy the system, and as [`Prover::prove`] does.
+    /// if the assignment does not satisfy the system, and with [`Error::Randomness`] in the
+    /// unlikely case that a challenge of the evaluation proof is not found.
     pub fn prove_ccs(
         &mut self,
         ccs: &Ccs,
@@ -357,7 +351,7 @@ fn slots(elements: &[Element]) -> Result<Vec<R>, Error> {
 /// Verify `proof` that the polynomial of `commitment` evaluates to `value` at `(inner, outer)`,
 /// under the context of the prover. Fails with [`Error::InvalidProof`] or [`Error::Encoding`],
 /// and with [`Error::Dimension`] for a point of the wrong shape.
-pub fn verify(
+pub(crate) fn verify(
     pp: &PublicParams,
     commitment: &Commitment,
     inner: &[Element],
