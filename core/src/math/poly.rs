@@ -1047,6 +1047,7 @@ impl Poly {
     }
 
     /// Test equality with zero (in variable time).
+    #[inline]
     pub fn is_zero(&self) -> bool {
         match &self.coeffs {
             Coeffs::Word(v) => v.iter().all(|x| *x == 0),

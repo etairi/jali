@@ -2,7 +2,10 @@
 //! runs, for the tests of the IO patterns and of the proof layouts. The copies of the sponge
 //! that `Transcript::binding` squeezes are not recorded.
 use super::Protocol;
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 /// One call on a transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,38 +23,57 @@ thread_local! {
     static LOG: RefCell<Option<Vec<Event>>> = const { RefCell::new(None) };
 }
 
+/// The recordings that run, on every thread: while there are none, which is always outside the
+/// tests that record, the transcripts' calls return at once and copy nothing.
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// Ends a recording, also when its closure panics.
+struct Active;
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Run `f` and return its value with the calls it made on transcripts on this thread.
 #[doc(hidden)]
 pub fn recording<T>(f: impl FnOnce() -> T) -> (T, Vec<Event>) {
+    ACTIVE.fetch_add(1, Ordering::Relaxed);
+    let _active = Active;
     LOG.with(|log| *log.borrow_mut() = Some(Vec::new()));
     let out = f();
     let events = LOG.with(|log| log.borrow_mut().take()).unwrap_or_default();
     (out, events)
 }
 
-fn push(event: Event) {
+/// Record the event that `event` makes if a recording runs on this thread.
+fn push(event: impl FnOnce() -> Event) {
+    if ACTIVE.load(Ordering::Relaxed) == 0 {
+        return;
+    }
     LOG.with(|log| {
         if let Some(events) = log.borrow_mut().as_mut() {
-            events.push(event);
+            events.push(event());
         }
     });
 }
 
 #[doc(hidden)]
 pub fn start(protocol: Protocol, context: &[u8]) {
-    push(Event::Start(protocol, context.to_vec()));
+    push(|| Event::Start(protocol, context.to_vec()));
 }
 
 #[doc(hidden)]
 pub fn absorb(bytes: &[u8]) {
     if !bytes.is_empty() {
-        push(Event::Absorb(bytes.to_vec()));
+        push(|| Event::Absorb(bytes.to_vec()));
     }
 }
 
 #[doc(hidden)]
 pub fn squeeze(len: usize) {
-    push(Event::Squeeze(len));
+    push(|| Event::Squeeze(len));
 }
 
 /// The events with consecutive absorbs joined, which leave the sponge as one absorb of their

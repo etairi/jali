@@ -27,6 +27,14 @@ The proofs and transcripts are those of 0.4.4.
   since it takes about 4 % less time than the crate's on an AMD EPYC Milan. On an Apple M4, where
   both versions use the SHA3 instructions, 0.2.4 permutes in 129.2 ns and 0.2.2 in 128.2 ns. The
   bytes are the same.
+- The helpers of the base that the proof systems' generic code calls in its loops are inline
+  across the crates: the bit reader of the uniform samplers, the Gaussian variance, the reads of
+  the public stream, the drop of the AES stream, a ring's signed reduction and the zero test of a
+  polynomial. Without them an ABDLOP commitment executed 2.6 % more instructions than in 0.4.4,
+  and with the first three 0.3 % fewer. Against 0.4.4 on an Intel Xeon Platinum 8581C (one pinned
+  core of an otherwise idle machine, the median of three interleaved rounds): LNP22's provers take
+  0.3 % to 2.2 % less time, its verifiers between 1.4 % less and 1.1 % more, LaBRADOR 3 % to
+  5.4 % less and RoKoko within 0.6 %, with the same proofs.
 - The proof systems are features, on by default: `lnp` for LNP22 and its statement compiler (the
   modules `abdlop`, `dcompress`, `lin`, `lnp`, `params`, `quad`, `quad_eval`, `quad_many`,
   `statement`, `tbox` and `codec::proof`), `labrador` and `rokoko`. A dependent with

@@ -887,6 +887,7 @@ impl Ring {
         }
     }
     /// The canonical representative of a signed value.
+    #[inline]
     #[doc(hidden)]
     pub fn reduce_i256(&self, x: &I256) -> U256 {
         let (magnitude, negative) = x.abs_sign();

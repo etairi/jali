@@ -58,6 +58,9 @@ impl Variance {
     /// The variance $`\sigma^2=961\cdot4^t/400`$ of the width $`\sigma=1.55\cdot2^t`$ that
     /// [`gaussian`](super::gaussian) samples at. It is never an integer. The sampler's fast
     /// Bernoulli decisions (`bernoulli`) are built for exactly this fraction; a test ties them.
+    // Inline: the Gaussian sampler, generic and so compiled in the crates that use it, calls it
+    // for every sample.
+    #[inline]
     pub fn gaussian(t: u32) -> Result<Self, Error> {
         if t > super::MAX_LOG_SIGMA {
             return Err(Error::Parameter("Gaussian dimensions"));

@@ -13,6 +13,8 @@ mod oracle_tests;
 /// most 128: the bytes that hold them (at most 17) are read whole and shifted. Where the buffer
 /// holds sixteen bytes from the first one, they are read as one little-endian word, whose bytes
 /// past the field the mask clears.
+// Inline: the samplers that call it are generic, so they are compiled in the crates that use them.
+#[inline]
 #[doc(hidden)]
 pub fn bits(buf: &[u8], start: usize, count: u32) -> u128 {
     if count == 0 {

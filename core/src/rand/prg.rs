@@ -74,6 +74,8 @@ pub struct AesPrg {
 /// The keystream bytes that [`AesPrg`] computes ahead for short reads.
 const AES_BUFFER: usize = 256;
 impl Drop for AesPrg {
+    // Inline: the drop glue that calls it is compiled in the crates that drop the stream.
+    #[inline]
     fn drop(&mut self) {
         if !crate::wipe::ENABLED {
             return;
@@ -153,6 +155,9 @@ pub struct PublicStream<'a> {
     pos: usize,
 }
 impl ByteStream for PublicStream<'_> {
+    // Inline: the samplers that read it are generic, so they are compiled in the crates that use
+    // them.
+    #[inline]
     fn fill(&mut self, output: &mut [u8]) -> Result<(), Error> {
         use aes::cipher::BlockCipherEncrypt;
         let buffered = (16 - self.pos).min(output.len());
@@ -292,7 +297,10 @@ impl ByteStream for ShakePrg {
 #[cfg(any(test, feature = "test-helpers"))]
 #[doc(hidden)]
 pub mod stream_log {
-    use std::sync::{Mutex, MutexGuard};
+    use std::sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     /// One stream opened with a watched key.
     #[derive(Clone, Copy, Debug)]
@@ -316,6 +324,18 @@ pub mod stream_log {
         streams: Vec<Stream>,
     }
     static WATCHED: Mutex<Vec<Watch>> = Mutex::new(Vec::new());
+    /// The watches that run: while there are none, which is always outside the tests that
+    /// watch, opening a stream or deriving a key takes no lock.
+    static WATCHING: AtomicUsize = AtomicUsize::new(0);
+
+    /// Ends a watch's count, also when its closure panics.
+    struct Watching;
+
+    impl Drop for Watching {
+        fn drop(&mut self) {
+            WATCHING.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 
     fn watched() -> MutexGuard<'static, Vec<Watch>> {
         WATCHED.lock().unwrap_or_else(|e| e.into_inner())
@@ -323,6 +343,9 @@ pub mod stream_log {
 
     #[doc(hidden)]
     pub fn record(key: &[u8; 32], domain: u64) {
+        if WATCHING.load(Ordering::Relaxed) == 0 {
+            return;
+        }
         for watch in watched().iter_mut().filter(|w| w.keys.contains(key)) {
             let derived = watch.derived.contains(key);
             watch.streams.push(Stream {
@@ -334,6 +357,9 @@ pub mod stream_log {
     }
 
     fn watch_descendant(parent: &[u8; 32], child: &[u8; 32], derived: bool) {
+        if WATCHING.load(Ordering::Relaxed) == 0 {
+            return;
+        }
         for watch in watched().iter_mut().filter(|w| w.keys.contains(parent)) {
             if !watch.keys.contains(child) {
                 watch.keys.push(*child);
@@ -360,6 +386,8 @@ pub mod stream_log {
     /// descends from it. Each caller must watch a seed that no concurrently running test uses.
     #[doc(hidden)]
     pub fn opened_with(seed: [u8; 32], f: impl FnOnce()) -> Vec<Stream> {
+        WATCHING.fetch_add(1, Ordering::Relaxed);
+        let _watching = Watching;
         watched().push(Watch {
             keys: vec![seed],
             derived: Vec::new(),
