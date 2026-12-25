@@ -59,7 +59,7 @@ impl<S: ByteStream> Sampler<'_, S> {
             for (i, entry) in table.iter().enumerate() {
                 counts[i % 4] += below(&words, entry.as_words());
             }
-            return Ok(i128::from(counts.iter().sum::<Word>() as u32));
+            return Ok(i128::from(counts.iter().sum::<Word>()));
         }
         // The entries are public: a comparison from the top limb, which nearly always decides.
         Ok(table
