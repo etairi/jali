@@ -227,8 +227,8 @@ each padded with zeros to a byte, which the verifier checks. A commitment's enco
 
 ## Measurements
 
-Single thread, `JALI_ROKOKO_SET=p-.. JALI_ROKOKO_REPS=1 cargo test --release --lib
-rokoko::chain::tests::bench -- --ignored --nocapture` for Jali (default features, run-time
+Single thread, `JALI_ROKOKO_SET=p-.. JALI_ROKOKO_REPS=1 cargo test --release -p jali-rokoko --lib
+chain::tests::bench -- --ignored --nocapture` for Jali (default features, run-time
 dispatch, rustc 1.101.0) and the reference's binary `rokoko p-..` as it builds (its
 `.cargo/config.toml`: `target-cpu=native`, mimalloc, rustc 1.103.0-nightly), one process per run,
 three runs of each, interleaved, on 2026-12-24. The reference's prover time includes a check of

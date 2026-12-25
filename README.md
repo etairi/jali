@@ -58,17 +58,23 @@ details, including what the Fiat–Shamir proofs do and do not guarantee.
 ## Installation
 
 Jali is on [crates.io](https://crates.io/crates/jali). It needs Rust 1.95 or later (edition
-2024).
+2024). This crate, `jali`, gathers the proof systems under one set of paths, each behind its
+feature. Each system is also a crate of its own on the shared base
+[`jali-core`](https://crates.io/crates/jali-core):
+[`jali-lnp`](https://crates.io/crates/jali-lnp) for LNP22 and its statement compiler,
+[`jali-labrador`](https://crates.io/crates/jali-labrador) and
+[`jali-rokoko`](https://crates.io/crates/jali-rokoko). A dependent that uses one system can
+depend on its crate alone, which has the same modules under its own name.
 
 ```toml
 [dependencies]
 jali = { version = "0.4", features = ["serde"] }
 ```
 
-The crate forbids `unsafe` code and has no C dependencies. The exception is the `simd` feature,
-on by default, on x86-64 and AArch64: its one module of kernels calls intrinsics and
-processor-specific functions in `unsafe` blocks, and the rest of the crate still denies `unsafe`
-code there. Without default features the crate compiles no `unsafe` code at all.
+The crates forbid `unsafe` code and have no C dependencies. The exception is the `simd` feature,
+on by default, on x86-64 and AArch64: its one module of kernels, in `jali-core`, calls
+intrinsics and processor-specific functions in `unsafe` blocks, and the rest of the crates still
+deny `unsafe` code there. Without default features no `unsafe` code is compiled at all.
 
 ## Quick start
 
@@ -155,12 +161,12 @@ Constraints can also be quadratic (`product_affine`), hold only for the constant
 statement degree may exceed the proof degree (64 or 128); the compiler lowers it. For a
 statement of a new shape, `Statement::requirements` exports what a parameter search needs; see
 [parameter sets](#parameter-sets).
-[`examples/possession.rs`](https://github.com/etairi/jali/blob/main/examples/possession.rs)
+[`examples/possession.rs`](https://github.com/etairi/jali/blob/main/lnp/examples/possession.rs)
 proves a quadratic relation modulo 13, lowered from degree 128 to 64, with a committed carry and
 its own parameter set:
 
 ```sh
-cargo run --release --features serde --example possession
+cargo run --release -p jali-lnp --features serde --example possession
 ```
 
 ## Straight-line extraction
@@ -179,11 +185,11 @@ let proof = compiled.prove_extractable_bytes_with_seed(public_seed, &extraction,
 compiled.verify_extractable_bytes(public_seed, &extraction, &proof, context)?;
 ```
 
-[`examples/extractable.rs`](https://github.com/etairi/jali/blob/main/examples/extractable.rs)
+[`examples/extractable.rs`](https://github.com/etairi/jali/blob/main/lnp/examples/extractable.rs)
 proves the Kyber-1024 shape above in both modes:
 
 ```sh
-cargo run --release --example extractable
+cargo run --release -p jali-lnp --example extractable
 ```
 
 An extractable proof is about six times as long (121.0 kB instead of 21.0 kB for that shape),
@@ -253,12 +259,13 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 | `parallel` | Rayon parallelism inside proving and verifying. Outputs do not depend on the number of threads. |
 | `test-utils` | Capture and replay of sampler randomness, for tests only. |
 | `constant-time` | Off by default ([constant time](#constant-time)). The measures against timing side channels that cost time: the Gaussian sampler compares every entry of its tables and decides its Bernoulli test from 128 bits of the uniform value in a fixed sequence of operations, the rejection tests compute their exponential in a fixed number of steps, products with secret polynomials take one path whatever their shape, the witness mapping chooses its path from public bounds, and the arithmetic's conditional subtractions are conditional moves on x86 and AArch64 and reductions use a reciprocal instead of a division. The provers and their parallel tasks run with Arm's DIT set, through side-channel-toolkit. Without it these run in variable time, with the same proofs. LaBRADOR and RoKoko are not covered: their provers run in variable time in every build. About twice the sampler's time, and 29 % to 58 % of a proof on an Apple M4 (`docs/security.md`). |
-| `ctgrind` | Memcheck's constant-time check of the provers (`tests/ctgrind.rs`, run under Valgrind by `tools/ctgrind.sh`): the crate marks public what the protocols reveal by design (the challenges, the decisions of rejection sampling, the verdicts of checks, the commitments, first messages and accepted responses), so that the check fails on any other branch or memory address that depends on a witness or a seed. It passes with no report. Implies `constant-time`. Without Valgrind the marks do nothing. |
+| `ctgrind` | Memcheck's constant-time check of the provers (`lnp/tests/ctgrind.rs`, run under Valgrind by `tools/ctgrind.sh`): the crate marks public what the protocols reveal by design (the challenges, the decisions of rejection sampling, the verdicts of checks, the commitments, first messages and accepted responses), so that the check fails on any other branch or memory address that depends on a witness or a seed. It passes with no report. Implies `constant-time`. Without Valgrind the marks do nothing. |
 | `zeroize` | On by default. The wiping of secrets that happens by itself: on drop (coefficients, residues and transforms, sponge and PRG states, sampler buffers, the AES key schedule through the `zeroize` features of `aes` and `ctr`) and of the scratch buffers of an operation. Explicit calls of `Zeroize::zeroize` and the `Zeroizing` buffers that the API returns wipe either way. Without it proving is faster and leaves secrets in freed memory. |
 | `simd` | On by default. Kernels for x86-64 and AArch64, chosen at run time when the processor has the instructions and the environment variable `JALI_SCALAR` is unset. The products of the rings of the LNP22 proofs with moduli below 2<sup>126</sup> and of every LaBRADOR ring run in lanes of 32 bits, over primes below 2<sup>31</sup>/3, with AVX2 or NEON, and with AVX-512 IFMA over primes below 2<sup>51</sup> (in LNP22 rings where no more of these are needed than primes of 62 bits, at most four). Those of the larger rings, and LaBRADOR's operations by coefficient, run with AVX-512F and AVX-512DQ, LaBRADOR's projection with AVX-512BW or AVX2, its column sums with AVX2, and the Keccak permutation with BMI1 and BMI2. The outputs are those of the scalar code, so proofs do not depend on the processor. On other targets, and on processors without the instructions, the scalar code runs. RoKoko's transforms, products, sums of products and folds run with AVX-512 IFMA, and its projections with AVX-512F or NEON. |
 
-Each proof system compiles only its own modules on the shared arithmetic, sampling and transcript.
-A dependent that turns off the default features names the systems it uses, for example
+Each proof system is a crate of its own on the shared base, and this crate builds only those its
+features name. A dependent that turns off the default features names the systems it uses, for
+example
 `default-features = false, features = ["lnp", "simd"]` for LNP22 alone with the kernels.
 
 `simd` and `zeroize` are the default features. None of the features changes a proof.
@@ -313,8 +320,8 @@ wall-clock time of one call over seeds 1 to 3 and five rounds (15 proofs and 45 
 per row); `parallel` ran on two threads (`RAYON_NUM_THREADS=2`). The machine carried other load
 (median one-minute load average 5.15), and the number of rejection-sampling restarts varies with
 the seed and the statement, so single proofs can take much longer or shorter than the median.
-`cargo bench --bench protocols` times the opening proof and the other protocols on `toy_d64` at
-one fixed seed, and `cargo run --release --features serde --example possession` times one proof
+`cargo bench -p jali-lnp --bench protocols` times the opening proof and the other protocols on `toy_d64` at
+one fixed seed, and `cargo run --release -p jali-lnp --features serde --example possession` times one proof
 of the example.
 
 | Statement | Prove, 1 thread | Prove, `parallel` (2 threads) | Verify, 1 thread |
@@ -323,7 +330,7 @@ of the example.
 | Kyber-1024 shape (`kyber1024_d64`) | 284 ms | 214 ms | 126 ms |
 | Kyber-1024 shape (`kyber1024_d128`) | 277 ms | 190 ms | 118 ms |
 | 32-bit shape (`demo_d64`) | 420 ms | 291 ms | 155 ms |
-| `examples/possession.rs` | 292 ms | 190 ms | 57.4 ms |
+| `lnp/examples/possession.rs` | 292 ms | 190 ms | 57.4 ms |
 
 Verification of the compiled statements includes decoding the proof and expanding the public
 matrices; that of the opening proof includes decoding only.

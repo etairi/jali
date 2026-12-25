@@ -130,7 +130,7 @@ it is the bound. Measured on $`2\cdot10^5`$ uniform draws per degree, 98.9% of t
 degree 64 and 98.2% at degree 128 are decided within the first three products, in 128-bit
 integers; the others take the products in 256 to 1024 bits. A derivation takes 6.4 µs at degree
 64 and 20 µs at degree 128, a full test 67 µs and 259 µs
-(`cargo bench --bench arithmetic -- challenge/` on an Apple M4). Prover and verifier run one
+(`cargo bench -p jali-lnp --bench arithmetic -- challenge/` on an Apple M4). Prover and verifier run one
 test per draw: a prover in each attempt of each opening proof, a verifier once per opening
 proof, and each one more per rejected draw. The rates above are what the fallback bound of the
 challenge decoding takes as at most a quarter, or at most a fiftieth for its sharper figure.
@@ -217,6 +217,6 @@ verifying 1.18 to 1.24 times (one thread, release build, rustc 1.100.0, Apple M4
 1.49 and 1.14 to 1.17 (`/usr/bin/time -l`) [measured]. Proving restarts a random number of
 times, and with version 0.1.1 a run with other commitment keys gave ratios up to 0.14 away from
 those [measured].
-`cargo run --release --example extractable` proves one seed in both modes. A set for another
+`cargo run --release -p jali-lnp --example extractable` proves one seed in both modes. A set for another
 parameter set comes from `lnp_params.py extraction PARAMS.json`, with `--policy beta --beta-min
 439`, for example, for a 128-bit policy.

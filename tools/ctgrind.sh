@@ -1,14 +1,14 @@
 #!/bin/sh
-# Memcheck's constant-time check of the provers: builds tests/ctgrind.rs with the given cargo
+# Memcheck's constant-time check of the provers: builds lnp/tests/ctgrind.rs with the given cargo
 # arguments (default `--features ctgrind,serde`) and runs it under Valgrind. Any report fails
 # (exit status 1).
 #
 #   tools/ctgrind.sh                                                    # with the SIMD kernels
-#   tools/ctgrind.sh --no-default-features --features ctgrind,serde,zeroize,lnp   # portable code
+#   tools/ctgrind.sh --no-default-features --features ctgrind,serde,zeroize   # portable code
 set -eu
 [ $# -gt 0 ] || set -- --features ctgrind,serde
 # without colors, which would split the line that names the binary (CI sets CARGO_TERM_COLOR)
-out=$(CARGO_TERM_COLOR=never cargo test --locked --release "$@" --test ctgrind --no-run 2>&1) ||
+out=$(CARGO_TERM_COLOR=never cargo test --locked --release -p jali-lnp "$@" --test ctgrind --no-run 2>&1) ||
     { printf '%s\n' "$out" >&2; echo "tools/ctgrind.sh: the build failed" >&2; exit 2; }
 bin=$(printf '%s\n' "$out" | sed -n 's/.*Executable tests\/ctgrind\.rs (\(.*\))/\1/p' | tail -1)
 if [ -z "$bin" ]; then

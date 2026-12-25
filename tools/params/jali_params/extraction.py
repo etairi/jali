@@ -1,7 +1,7 @@
 """Extraction sets of the straight-line extractable mode (Katsumata's transform, ePrint 2021/927).
 
 The exact derivation of the LinHC parameters of `src/linhc.rs` (`derive`) and
-`src/params/extraction.rs` (`ExtractionParams::modulus_for`), and the smallest LinHC rank that
+`lnp/src/params/extraction.rs` (`ExtractionParams::modulus_for`), and the smallest LinHC rank that
 a policy accepts. The crate derives the modulus again from the parameter set and the rank, and
 refuses a set whose modulus differs, so a set that this module writes and the crate accepts
 agrees with the Rust derivation exactly.

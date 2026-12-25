@@ -1,0 +1,34 @@
+[package]
+name = "jali-labrador"
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+description = "LaBRADOR (Beullens and Seiler, CRYPTO 2023, ePrint 2022/1341): a lattice-based succinct proof system for dot-product constraints over short witnesses, part of Jali"
+repository = "https://github.com/etairi/jali"
+documentation = "https://docs.rs/jali-labrador"
+readme = "README.md"
+keywords = ["lattice", "labrador", "succinct", "post-quantum", "zero-knowledge"]
+categories = ["cryptography", "mathematics"]
+include = ["/src", "/examples", "/docs/katex-header.html", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+
+[dependencies]
+jali-core = { version = "=0.5.0", path = "../core", default-features = false }
+zeroize = { version = "1.9", features = ["derive"] }
+
+[features]
+default = ["simd", "zeroize"]
+# The kernels of the core: products in 32-bit lanes with AVX2 or NEON, operations by coefficient
+# with AVX-512F and AVX-512DQ, the projection with AVX-512BW or AVX2, the column sums with AVX2,
+# with the outputs of the scalar code.
+simd = ["jali-core/simd"]
+zeroize = ["jali-core/zeroize"]
+# Rayon parallelism in the core's helpers that LaBRADOR calls. Outputs do not depend on the
+# number of threads.
+parallel = ["jali-core/parallel"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cpubits, values("16", "32", "64"))'] }
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--html-in-header", "docs/katex-header.html"]

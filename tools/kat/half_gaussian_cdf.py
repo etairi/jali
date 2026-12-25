@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The tail tables of the base Gaussians, `src/rand/cdf.rs`, computed from their definition.
+"""The tail tables of the base Gaussians, `core/src/rand/cdf.rs`, computed from their definition.
 
 The sampler's base distributions are two half-Gaussians K on {0, 1, 2, ...} with
 Pr[K = i] proportional to rho(i) = exp(-i^2 / (2 s^2)):
@@ -19,10 +19,10 @@ fails if an enclosure contains a rounding boundary, so every rounding is certain
 
 Usage:
     python3 tools/kat/half_gaussian_cdf.py            print the Rust file
-    python3 tools/kat/half_gaussian_cdf.py --check    compare it with src/rand/cdf.rs
+    python3 tools/kat/half_gaussian_cdf.py --check    compare it with core/src/rand/cdf.rs
     python3 tools/kat/half_gaussian_cdf.py --json     print the tables as a JSON object
     python3 tools/kat/half_gaussian_cdf.py --digest   print the digest that the crate's tests
-                                                      pin (src/rand/gauss/table_tests.rs)
+                                                      pin (core/src/rand/gauss/table_tests.rs)
 """
 import argparse
 import hashlib
@@ -41,7 +41,7 @@ TABLES = {
     "HALF_3_1": (50, 961, "3.1"),
     "HALF_1_55": (200, 961, "1.55"),
 }
-RUST = Path(__file__).resolve().parents[2] / "src" / "rand" / "cdf.rs"
+RUST = Path(__file__).resolve().parents[2] / "core" / "src" / "rand" / "cdf.rs"
 
 
 def _rho(i, num, den):
@@ -89,7 +89,7 @@ use crypto_bigint::U256;
 
 
 def rust(values):
-    """The text of `src/rand/cdf.rs`."""
+    """The text of `core/src/rand/cdf.rs`."""
     parts = [HEADER]
     for name, (num, den, width) in TABLES.items():
         entries = values[name]
@@ -132,7 +132,7 @@ def main():
     text = rust(values)
     if a.check:
         same = RUST.read_bytes() == text.encode()
-        print(f"{RUST.relative_to(RUST.parents[2])}: "
+        print(f"{RUST.relative_to(RUST.parents[3])}: "
               f"{'identical' if same else 'DIFFERS from the computed tables'}")
         sys.exit(0 if same else 1)
     sys.stdout.write(text)

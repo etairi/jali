@@ -6,7 +6,7 @@
   "tool": {
     "name": "jali-params",
     "version": "3",
-    "sha256": "3cfc3d732354872c8004a78aa656153c166b4b803310cd7b1556479622815280"
+    "sha256": "5935dddf9c2e881746a1eb9a4e731c5f7b1c9ea1006d443e4018bd919803cbae"
   },
   "environment": {
     "python": "3.12.13",

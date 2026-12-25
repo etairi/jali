@@ -9,7 +9,7 @@ dropped. A block starts at `Id = ...` and ends at the first line of prose. A val
 sequence is a list, every other value a string.
 
     python3 tools/kat/ietf_vectors.py draft-irtf-cfrg-fiat-shamir-04.txt \
-        --output kat/ietf/fiat-shamir-04.json
+        --output core/kat/ietf/fiat-shamir-04.json
 
 The text is https://www.ietf.org/archive/id/<draft>.txt, and the output records its SHA-256.
 """

@@ -41,7 +41,7 @@ class NumberRule(unittest.TestCase):
                 jsonio.decode_int(bad)
 
     def test_strict_decoding(self):
-        text = common.read("src/params/sets/toy-d64.json")
+        text = common.read("lnp/src/params/sets/toy-d64.json")
         self.assertEqual(jsonio.load_params(text)["gamma"], 65202)
         delta = '"mlwe_delta": 1.0042736680871425'
         for bad in (text.replace('"gamma": 65202,', '"gamma": 65202,\n  "gamma": 65202,'),
@@ -55,7 +55,7 @@ class NumberRule(unittest.TestCase):
                 jsonio.load_params(bad)
 
     def test_wide_prime_is_a_string(self):
-        p = jsonio.load_params(common.read("src/params/sets/toy-d64.json"))
+        p = jsonio.load_params(common.read("lnp/src/params/sets/toy-d64.json"))
         q = 2 ** 127 - 1
         p["prime_factors"] = [q]
         text = jsonio.dump_params(p)
@@ -84,7 +84,7 @@ class NumberRule(unittest.TestCase):
                 self.assertFalse(any(wide(d) for d in docs))
 
     def test_fields(self):
-        text = common.read("src/params/sets/toy-d64.json")
+        text = common.read("lnp/src/params/sets/toy-d64.json")
         raw = json.loads(text)
         with self.assertRaises(ValueError):
             jsonio.load_params(json.dumps(dict(raw, extra=1)))

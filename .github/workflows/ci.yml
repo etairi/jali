@@ -21,15 +21,14 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - run: cargo clippy --locked --all-targets --no-default-features --features lnp,labrador,rokoko -- -D warnings
-      # Each proof system alone, with and without the kernels, and none of them.
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+      # The facade with each proof system alone, with and without the kernels, and all three.
       - run: |
-          cargo clippy --locked --all-targets --no-default-features -- -D warnings
-          for f in lnp labrador rokoko simd,lnp simd,labrador simd,rokoko; do
-            cargo clippy --locked --all-targets --no-default-features --features "$f" -- -D warnings
+          for f in lnp labrador rokoko simd,lnp simd,labrador simd,rokoko lnp,labrador,rokoko; do
+            cargo clippy --locked -p jali --all-targets --no-default-features --features "$f" -- -D warnings
           done
-      - run: cargo doc --locked --all-features --no-deps
+      - run: cargo doc --locked --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
   test:
@@ -45,33 +44,38 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain }}
-      - run: cargo test --locked --all-features
-      - run: cargo test --locked --no-default-features --features lnp,labrador,rokoko
-      - run: cargo test --locked --release --all-features
+      - run: cargo test --locked --workspace --all-features
+      # Every crate without its default features; the facade's README examples need the three
+      # proof systems.
+      - run: cargo test --locked --workspace --exclude jali --no-default-features
+      - run: cargo test --locked -p jali --no-default-features --features lnp,labrador,rokoko
+      - run: cargo test --locked --workspace --release --all-features
   systems:
-    # Each proof system's tests with only its feature and the kernels (the README's examples need
-    # all three, so the doctests stay with the test job).
+    # Each proof system's crate alone, with its default features (the kernels among them): a run
+    # of the workspace unifies the features of every crate, so only this one shows that a crate
+    # needs nothing that another enables in the shared base.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: |
-          for f in simd,lnp simd,labrador simd,rokoko; do
-            cargo test --locked --release --no-default-features --features "$f" --lib --tests
+          for c in jali-lnp jali-labrador jali-rokoko; do
+            cargo test --locked --release -p "$c"
           done
   ctgrind:
-    # Memcheck's constant-time check of the provers (tests/ctgrind.rs, feature `ctgrind`): the
+    # Memcheck's constant-time check of the provers (lnp/tests/ctgrind.rs, feature `ctgrind`): the
     # possession relation (plain mode, also at proof moduli of two words), the Kyber key relation
     # (both modes), the placement forms and a large approximate bound (plain mode), with the
-    # witnesses and the proof seeds marked secret. The crate marks public what the protocols reveal by design (src/ct.rs), so
-    # that any report fails the job. Valgrind runs neither AVX-512 nor macOS and Windows.
+    # witnesses and the proof seeds marked secret. The crates mark public what the protocols reveal
+    # by design (core/src/ct.rs), so that any report fails the job. Valgrind runs neither AVX-512
+    # nor macOS and Windows.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm]
         args:
           - --features ctgrind,serde
-          - --no-default-features --features ctgrind,serde,zeroize,lnp
+          - --no-default-features --features ctgrind,serde,zeroize
     runs-on: ${{ matrix.os }}
     env:
       # line tables, so that a report names its source line
@@ -91,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked --release --all-features
+      - run: cargo test --locked --workspace --release --all-features
   cross:
     # The library for i686 (32-bit limbs and usize) and wasm32 (64-bit limbs). A check only:
     # the tests' Criterion dependency needs a C compiler for the target.
@@ -101,24 +105,38 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: i686-unknown-linux-gnu, wasm32-unknown-unknown
-      - run: cargo check --locked --target i686-unknown-linux-gnu --all-features
-      - run: cargo check --locked --target wasm32-unknown-unknown --no-default-features --features lnp,labrador,rokoko
-      - run: cargo check --locked --target wasm32-unknown-unknown --all-features
+      - run: cargo check --locked --workspace --target i686-unknown-linux-gnu --all-features
+      - run: cargo check --locked --workspace --target wasm32-unknown-unknown --no-default-features
+      - run: cargo check --locked --workspace --target wasm32-unknown-unknown --all-features
   package:
-    # The published package builds, and its tests compile from the files it contains.
+    # The published packages build from the files they contain, each against the packages of the
+    # crates it depends on, and their tests compile from those files. The build directory lies
+    # outside the checkout, so that an unpacked package does not find the workspace above it.
     runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: ${{ runner.temp }}/target
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - run: cargo package --locked --workspace
       - run: |
-          cargo package --locked
-          cd target/package/jali-*/
-          cargo test --locked --all-features --no-run
+          cd "$CARGO_TARGET_DIR/package"
+          patch=()
+          for d in jali-core-*/ jali-lnp-*/ jali-labrador-*/ jali-rokoko-*/; do
+            d=${d%/}
+            patch+=(--config "patch.crates-io.${d%-*}.path=\"$PWD/$d\"")
+          done
+          for d in jali-*/; do
+            (cd "$d" && cargo test --all-features --no-run "${patch[@]}")
+          done
   deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          # Every crate of the workspace, with its dev-dependencies, not only the facade's graph.
+          arguments: --all-features --workspace
   tools:
     # The Python tools regenerate the checked-in parameter sets, test fixtures, known-answer
     # vectors, base Gaussian tables and NTT primes exactly; the parameter tool's own tests follow
@@ -147,11 +165,11 @@ jobs:
             > "$out/toy-d64.report.json"
           diff -u $t/toy-d64.report.json "$out/toy-d64.report.json"
           derive $t/toy-d64.request.json $t/toy-d64.report.json "$out/toy-d64.json"
-          diff -u src/params/sets/toy-d64.json "$out/toy-d64.json"
+          diff -u lnp/src/params/sets/toy-d64.json "$out/toy-d64.json"
           derive $t/possession.request.json $t/toy-d64.report.json "$out/possession.json"
-          diff -u examples/fixtures/possession.json "$out/possession.json"
+          diff -u lnp/examples/fixtures/possession.json "$out/possession.json"
           # A fixture without an output is a request that the tool must refuse.
-          for report in tests/fixtures/params/*.report.json; do
+          for report in lnp/tests/fixtures/params/*.report.json; do
             f=${report%.report.json}
             n=${f##*/}
             if [ -f "$f.json" ]; then
@@ -169,13 +187,13 @@ jobs:
           out=$(mktemp -d)
           python tools/kat/half_gaussian_cdf.py --check
           python tools/kat/generate.py --output "$out/primitives.json"
-          diff -u kat/primitives.json "$out/primitives.json"
+          diff -u lnp/kat/primitives.json "$out/primitives.json"
           # As many primes as the Rust table has; the default --count 4 is its prefix.
-          n=$(grep -c '^    ([0-9]*, [0-9]*),$' src/math/moduli.rs)
+          n=$(grep -c '^    ([0-9]*, [0-9]*),$' core/src/math/moduli.rs)
           python tools/params/moduli.py --count "$n" > "$out/moduli.json"
           python - "$out/moduli.json" <<'EOF'
           import json, re, sys
-          table = open("src/math/moduli.rs").read()
+          table = open("core/src/math/moduli.rs").read()
           rust = [[int(a), int(b)] for a, b in re.findall(r"\((\d+), (\d+)\)", table)]
           sys.exit(rust != json.load(open(sys.argv[1])))
           EOF

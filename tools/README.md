@@ -17,10 +17,10 @@ from the repository root.
 | `params/jali_params/` | Its modules: hardness estimates, modulus and placement search, request decoding, the emulation of the Rust checks |
 | `params/sets/` | Requests, parameter sets, reports and cross-checks of the shipped sets |
 | `params/rust_reference.py` | Records what the crate's checks decide, for the tool's tests |
-| `params/moduli.py` | The 62-bit NTT primes of `src/math/moduli.rs` |
+| `params/moduli.py` | The 62-bit NTT primes of `core/src/math/moduli.rs` |
 | `params/tests/` | The tool's tests (standard-library `unittest`) and their recorded data |
-| `kat/generate.py` | Independent known-answer vectors of the primitives, `kat/primitives.json`, the challenges within $`\eta`$ included |
-| `kat/half_gaussian_cdf.py` | The 256-bit tables of the base Gaussians (widths 3.1 and 1.55) of `src/rand/cdf.rs`, from their definition; `--digest` prints the digest that `cargo test` pins |
+| `kat/generate.py` | Independent known-answer vectors of the primitives, `lnp/kat/primitives.json`, the challenges within $`\eta`$ included |
+| `kat/half_gaussian_cdf.py` | The 256-bit tables of the base Gaussians (widths 3.1 and 1.55) of `core/src/rand/cdf.rs`, from their definition; `--digest` prints the digest that `cargo test` pins |
 
 ## Deriving a parameter set
 
@@ -174,28 +174,28 @@ python3 tools/params/rust_reference.py           # record again after a change t
 
 ```sh
 p=tools/params
-# The shipped sets and their copies in src/params/sets/, byte for byte.
+# The shipped sets and their copies in lnp/src/params/sets/, byte for byte.
 python3 $p/lnp_params.py regenerate --check
 # Their extraction sets and the toy set's, with their copies, byte for byte.
 python3 $p/lnp_params.py extraction --shipped --check
-# The toy set: its MLWE report, then the set (compare with src/params/sets/toy-d64.json).
+# The toy set: its MLWE report, then the set (compare with lnp/src/params/sets/toy-d64.json).
 python3 $p/lnp_params.py rank --degree 64 --q 1099511627917 --mlwe-report
 python3 $p/lnp_params.py $p/toy-d64.request.json $p/toy-d64.report.json --output toy.json
-# The known-answer vectors (compare with kat/primitives.json) and the base Gaussian tables.
+# The known-answer vectors (compare with lnp/kat/primitives.json) and the base Gaussian tables.
 python3 tools/kat/generate.py --output primitives.json
 python3 tools/kat/half_gaussian_cdf.py --check
-# The NTT primes of src/math/moduli.rs, as JSON.
+# The NTT primes of core/src/math/moduli.rs, as JSON.
 python3 $p/moduli.py --count 9
 ```
 
 `regenerate --check` compares each set under `params/sets/` with the tool's output and with the
-crate's copy under `src/params/sets/`, byte for byte, and each report except its `environment`
+crate's copy under `lnp/src/params/sets/`, byte for byte, and each report except its `environment`
 block. Reports record the hash of the tool's files, so a change to the tool needs a
 `regenerate`. The tool's version (`VERSION` in `jali_params/__init__.py`) starts each set's
 `estimator` string, which enters the transcript, and changes whenever a derivation's output
 does. The positional form of `lnp_params.py` (request, MLWE report, `--output`) derives a set at
 the request's modulus from an external MLWE report; the toy set, the possession example's set
-and the test fixtures under `tests/fixtures/params/` are its outputs. The CI workflow
+and the test fixtures under `lnp/tests/fixtures/params/` are its outputs. The CI workflow
 (`.github/workflows/ci.yml`, job `tools`) runs all of these checks.
 
 ## Extraction sets
@@ -219,7 +219,7 @@ least fixed point, with the MLWE estimate of the [hardness estimates](#hardness-
 crate derives $`q'`$ again from the parameter set and the rank and refuses a set whose modulus
 differs, so a set that loads agrees with the Rust derivation. `--shipped` writes or checks the
 extraction sets of the sets under `params/sets/`, each under its request's policy, and of the toy
-set, under `params/sets/` and in the crate's `src/params/sets/`.
+set, under `params/sets/` and in the crate's `lnp/src/params/sets/`.
 
 ## Cross-checks with lattice-estimator
 

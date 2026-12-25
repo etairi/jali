@@ -10,18 +10,19 @@ The CI workflow (`.github/workflows/ci.yml`) runs these; run them locally before
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo clippy --locked --all-targets --no-default-features -- -D warnings
-RUSTDOCFLAGS='-D warnings' cargo doc --locked --all-features --no-deps
-cargo test --locked --all-features
-cargo test --locked --no-default-features
-cargo test --locked --release --all-features
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --all-features --no-deps
+cargo test --locked --workspace --all-features
+cargo test --locked --workspace --exclude jali --no-default-features
+cargo test --locked -p jali --no-default-features --features lnp,labrador,rokoko
+cargo test --locked --workspace --release --all-features
 # crypto-bigint's 32-bit limbs on a 64-bit host:
-RUSTFLAGS='--cfg cpubits="32"' cargo test --locked --release --all-features
-# The library for 32-bit and wasm targets (a check only):
-cargo check --locked --target i686-unknown-linux-gnu --all-features
-cargo check --locked --target wasm32-unknown-unknown --no-default-features
-cargo deny check
+RUSTFLAGS='--cfg cpubits="32"' cargo test --locked --workspace --release --all-features
+# The libraries for 32-bit and wasm targets (a check only):
+cargo check --locked --workspace --target i686-unknown-linux-gnu --all-features
+cargo check --locked --workspace --target wasm32-unknown-unknown --no-default-features
+cargo deny check --all-features --workspace
 ```
 
 `cargo docs` builds the API documentation with the KaTeX header, as docs.rs does. Set
@@ -30,14 +31,14 @@ cargo deny check
 ## Slow tests
 
 Ten tests are ignored in ordinary runs; `.github/workflows/slow.yml` runs them nightly. They are
-the proofs of `tests/tag_preimage.rs` in its four forms, the dense maps of every block
-combination (`tests/block_combinations.rs`), the extended NTT oracle
+the proofs of `lnp/tests/tag_preimage.rs` in its four forms, the dense maps of every block
+combination (`lnp/tests/block_combinations.rs`), the extended NTT oracle
 (`ntt_ten_thousand_pairs_per_prime`) and the Gaussian sampler against its reference on 100,000
 coefficients per width. Each takes up to minutes in a release build.
 
 ```sh
-cargo test --locked --release --all-features -- --ignored
-cargo test --locked --release --all-features --test tag_preimage -- \
+cargo test --locked --workspace --release --all-features -- --ignored
+cargo test --locked --release -p jali-lnp --all-features --test tag_preimage -- \
   --ignored tag_preimage_proof_degree_128
 ```
 
@@ -45,22 +46,23 @@ cargo test --locked --release --all-features --test tag_preimage -- \
 
 Several modules keep a slow reference implementation next to the fast one and test that both
 give the same outputs and read the same bytes (the `oracle_tests` and `*_tests` modules under
-`src/`). `tests/arithmetic.rs` compares the RNS arithmetic with num-bigint schoolbook products.
-`kat/primitives.json` holds known-answer vectors written by an independent Python implementation
+each crate's `src/`). `lnp/tests/arithmetic.rs` compares the RNS arithmetic with num-bigint schoolbook products.
+`lnp/kat/primitives.json` holds known-answer vectors written by an independent Python implementation
 of the streams, samplers, rejection decisions and codecs (`tools/kat/generate.py`); a larger run
 of the rejection oracle is
 
 ```sh
 python3 tools/kat/generate.py --count 100000 --output primitives-100k.json
-JALI_KAT_PATH=primitives-100k.json cargo test --locked --release \
-  fixed_point_rejection_matches_300_bit_mpmath_including_boundaries
+# The tests run in lnp/, so the path is absolute.
+JALI_KAT_PATH="$PWD/primitives-100k.json" cargo test --locked --release -p jali-lnp \
+  --test primitives fixed_point_rejection_matches_300_bit_mpmath_including_boundaries
 ```
 
 ## Pinned values
 
-`src/golden_tests.rs` pins the parameter transcripts, scheme fingerprints, opening proofs and
-ring arithmetic; `tests/statement.rs`, `tests/threads.rs` and `tests/param_sets.rs` pin seeded
-proofs; `src/rand/gauss/table_tests.rs` pins the base Gaussian tables, which only
+`lnp/src/golden_tests.rs` pins the parameter transcripts, scheme fingerprints, opening proofs and
+ring arithmetic; `lnp/tests/statement.rs`, `lnp/tests/threads.rs` and `lnp/tests/param_sets.rs`
+pin seeded proofs; `core/src/rand/gauss/table_tests.rs` pins the base Gaussian tables, which only
 `tools/kat/half_gaussian_cdf.py` writes. A change to any of them changes what verifiers accept
 or what a seed produces, so update a pin only with the change that explains it. A change to how
 proof randomness is read (the sampler, the challenge derivation) also changes the version of the
@@ -68,8 +70,8 @@ key labels `abdlop/opening-proof` and `tbox/proof`
 ([security notes](docs/security.md#randomness-and-seeds)). Every parameter field enters the
 transcript, the `estimator` string included, so parameter metadata changes the pins too.
 
-The transcripts follow draft-irtf-cfrg-fiat-shamir-04: `src/fiat_shamir/tests.rs` runs the
-draft's SHAKE128 vectors (`kat/ietf/`), and `src/tbox/io_pattern_tests.rs` records every
+The transcripts follow draft-irtf-cfrg-fiat-shamir-04: `core/src/fiat_shamir/tests.rs` runs
+the draft's SHAKE128 vectors (`core/kat/ietf/`), and `lnp/src/tbox/io_pattern_tests.rs` records every
 verifier's calls on the sponge and checks them against the IO patterns of `docs/encodings.md`. A
 change to what a proof absorbs or squeezes, or to a codec, changes the transcript version or the
 codec version in the tags (`V02`, `C1`) and the IO pattern tests with it.
@@ -77,9 +79,9 @@ codec version in the tags (`V02`, `C1`) and the IO pattern tests with it.
 ## Benchmarks
 
 ```sh
-cargo bench --bench arithmetic
-cargo bench --bench protocols
-cargo run --release --features serde --example possession
+cargo bench -p jali-lnp --bench arithmetic
+cargo bench -p jali-lnp --bench protocols
+cargo run --release -p jali-lnp --features serde --example possession
 ```
 
 The protocol benchmarks use fixed seeds and so measure one restart path; they do not estimate

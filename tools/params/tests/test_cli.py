@@ -42,7 +42,7 @@ class PositionalForm(unittest.TestCase):
 
     def test_refusal(self):
         with tempfile.TemporaryDirectory() as tmp:
-            f = "tests/fixtures/params/tag-preimage-crt-d128-no-divisor"
+            f = "lnp/tests/fixtures/params/tag-preimage-crt-d128-no-divisor"
             res = run(common.JALI / f"{f}.request.json", common.JALI / f"{f}.report.json",
                       "--output", Path(tmp) / "r.json")
             self.assertNotEqual(res.returncode, 0)
@@ -139,7 +139,7 @@ class Subcommands(unittest.TestCase):
             out = json.loads(res.stdout)
             self.assertTrue(out["accepted"])
             self.assertEqual(out["tight"], [])
-        res = run("check", common.JALI / "src/params/sets/toy-d64.json")
+        res = run("check", common.JALI / "lnp/src/params/sets/toy-d64.json")
         self.assertEqual(json.loads(res.stdout)["estimated_proof_bytes"], 17844)
 
     def test_derive_to_files(self):
@@ -213,7 +213,7 @@ class Subcommands(unittest.TestCase):
 class Moduli(unittest.TestCase):
     def test_default_output_and_rust_table(self):
         rust = [[int(a), int(b)] for a, b in
-                re.findall(r"\((\d+), (\d+)\)", common.read("src/math/moduli.rs"))]
+                re.findall(r"\((\d+), (\d+)\)", common.read("core/src/math/moduli.rs"))]
         base = subprocess.run([sys.executable, str(common.TOOL / "moduli.py")],
                               capture_output=True, text=True)
         self.assertEqual(json.loads(base.stdout), rust[:4])

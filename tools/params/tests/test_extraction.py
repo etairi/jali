@@ -14,7 +14,7 @@ SHIPPED = {"kyber1024-d64": "delta", "kyber1024-d128": "delta", "demo": "delta",
 
 
 def params(name):
-    p, _, _ = rustcheck.from_json(common.read(f"src/params/sets/{name}.json"))
+    p, _, _ = rustcheck.from_json(common.read(f"lnp/src/params/sets/{name}.json"))
     return p
 
 
@@ -30,7 +30,7 @@ class Derivation(unittest.TestCase):
         for name in SHIPPED:
             p = params(name)
             length, bound, eta, d = extraction.shape(p)
-            rank = json.loads(common.read(f"src/params/sets/{name}.extraction.json"))["rank"]
+            rank = json.loads(common.read(f"lnp/src/params/sets/{name}.extraction.json"))["rank"]
             out = extraction.linhc(d, rank, length, bound, eta)
             self.assertEqual(out["plaintext"], 4 * bound + 1)
             floor = 2 * (out["plaintext"] * out["noise_bound"] + bound)
@@ -71,11 +71,11 @@ class Search(unittest.TestCase):
 
     def test_one_set_from_the_command_line(self):
         res = subprocess.run([sys.executable, str(TOOL), "extraction",
-                              str(common.JALI / "src/params/sets/kyber1024-d64.json")],
+                              str(common.JALI / "lnp/src/params/sets/kyber1024-d64.json")],
                              capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout,
-                         common.read("src/params/sets/kyber1024-d64.extraction.json"))
+                         common.read("lnp/src/params/sets/kyber1024-d64.extraction.json"))
 
 
 if __name__ == "__main__":

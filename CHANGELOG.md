@@ -9,6 +9,13 @@ The proofs and transcripts are those of 0.4.4.
 
 ### Changed
 
+- Jali is a workspace of crates, each published on its own: `jali-core` (the shared base: the
+  arithmetic, the samplers, the transcripts and Fiat-Shamir, the codes and the kernels),
+  `jali-lnp` (LNP22 and its statement compiler), `jali-labrador` and `jali-rokoko`. This crate
+  re-exports them under the paths of 0.4.4, each proof system behind its feature, so that code
+  naming `jali::…` builds unchanged. The internals of the base that the proof systems share are
+  public in `jali-core` but hidden from its documentation and not part of its stable API, so the
+  crates of the workspace depend on each other at exact versions.
 - The proof systems are features, on by default: `lnp` for LNP22 and its statement compiler (the
   modules `abdlop`, `dcompress`, `lin`, `lnp`, `params`, `quad`, `quad_eval`, `quad_many`,
   `statement`, `tbox` and `codec::proof`), `labrador` and `rokoko`. A dependent with
@@ -16,7 +23,8 @@ The proofs and transcripts are those of 0.4.4.
   uses: a breaking change for such dependents.
 - The moduli of the transforms moved to `math::moduli`, which LaBRADOR shares, and
   `params::moduli` re-exports them.
-- CI checks each proof system alone, with and without the kernels, and none of them.
+- CI checks each proof system alone, with and without the kernels, and none of them, and it
+  lints, tests, packages and audits every crate of the workspace.
 
 ## [0.4.4] - 2026-12-25
 

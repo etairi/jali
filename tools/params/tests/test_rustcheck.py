@@ -24,7 +24,7 @@ EXACT = CASES["provenance"]["platform"] == rust_reference.PLATFORM
 
 
 def toy():
-    return jsonio.load_params(common.read("src/params/sets/toy-d64.json"))
+    return jsonio.load_params(common.read("lnp/src/params/sets/toy-d64.json"))
 
 
 def message(rust_error):

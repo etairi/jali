@@ -5,7 +5,7 @@
            [--estimator-target BITS]                 ... refused below BITS in the rough
            [--allow-unpinned-estimator]              lattice-estimator (Sage)
     regenerate [--check] [NAME ...]                  the sets under tools/params/sets/ and their
-                                                     copies in the crate, src/params/sets/
+                                                     copies in the crate, lnp/src/params/sets/
     check PARAMS [--request REQUEST]                 emulate the Rust checks, print derived values
     prime --min Q --gamma0 G                         the gamma-first prime construction
     rank --degree D --q Q [--policy P] [--beta-min B] [--mlwe-report]
@@ -38,7 +38,7 @@ from . import ROOT, VERSION, derive, extraction, hardness, jsonio, modulus, part
 
 SETS = ROOT / "sets"
 # The crate ships every set of SETS under the same name; regenerate keeps both copies identical.
-CRATE_SETS = ROOT.parents[1] / "src" / "params" / "sets"
+CRATE_SETS = ROOT.parents[1] / "lnp" / "src" / "params" / "sets"
 REPORT_SCHEMA = "jali-params-report/1"
 MLWE_MODEL = ("primal uSVP, the 2016 estimate (ADPS16) with Kannan's embedding, secret and error "
               "uniform in {-1,0,1}, any number of samples")

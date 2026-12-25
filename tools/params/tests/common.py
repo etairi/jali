@@ -75,12 +75,12 @@ def miller_rabin(n, rounds=40, seed=2026):
 # Sets and fixtures of the positional form: (request, MLWE report, output).
 POSITIONAL = [
     ("tools/params/toy-d64.request.json", "tools/params/toy-d64.report.json",
-     "src/params/sets/toy-d64.json"),
+     "lnp/src/params/sets/toy-d64.json"),
     ("tools/params/possession.request.json", "tools/params/toy-d64.report.json",
-     "examples/fixtures/possession.json"),
+     "lnp/examples/fixtures/possession.json"),
 ] + [
-    (f"tests/fixtures/params/{n}.request.json", f"tests/fixtures/params/{n}.report.json",
-     f"tests/fixtures/params/{n}.json")
+    (f"lnp/tests/fixtures/params/{n}.request.json", f"lnp/tests/fixtures/params/{n}.report.json",
+     f"lnp/tests/fixtures/params/{n}.json")
     for n in ("tag-preimage-crt-d128", "tag-preimage-crt-d64", "dense-blocks-7", "decoder-ranges")
 ]
 PARAMS_FILES = [x[2] for x in POSITIONAL]

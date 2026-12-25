@@ -37,8 +37,8 @@ class PositionalParity(unittest.TestCase):
 
     def test_no_divisor_refusal(self):
         with self.assertRaises(derive.DeriveError) as e:
-            self.derive("tests/fixtures/params/tag-preimage-crt-d128-no-divisor.request.json",
-                        "tests/fixtures/params/tag-preimage-crt-d128-no-divisor.report.json")
+            self.derive("lnp/tests/fixtures/params/tag-preimage-crt-d128-no-divisor.request.json",
+                        "lnp/tests/fixtures/params/tag-preimage-crt-d128-no-divisor.report.json")
         self.assertEqual(str(e.exception),
                          "no suitable divisor; choose another prime and rerun the estimator")
 
@@ -239,7 +239,7 @@ class RequestPaths(unittest.TestCase):
              "statement": {"source": "requirements", "requirements": req,
                            "statement_modulus": 13}}
         text, report = cli.derive_request(json.dumps(r))
-        self.assertEqual(text, common.read("examples/fixtures/possession.json"))
+        self.assertEqual(text, common.read("lnp/examples/fixtures/possession.json"))
         self.assertEqual(report["policy"]["name"], "external")
 
     def test_bad_requests(self):

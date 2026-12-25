@@ -4,9 +4,10 @@
     python3 tools/params/rust_reference.py [--crate DIR] [--work DIR] [--keep] [--data DIR]
                                            [--no-prove] [--check]
 
-Copies the crate (default: this repository) into a fresh directory under `--work`
-(default: the system's temporary directory), adds the verifier `VERIFIER` below as an example,
-builds it in release mode with the `serde` feature and its own `CARGO_TARGET_DIR`, and writes
+Copies the repository (`--crate`, default: this one) into a fresh directory under `--work`
+(default: the system's temporary directory), adds the verifier `VERIFIER` below as an example
+of `jali-lnp`, builds it in release mode with the `serde` feature and its own
+`CARGO_TARGET_DIR`, and writes
 
 - `tests/data/rust_check_cases.json`: the cases of `cases()` with Rust's result for each:
   `TboxParams::from_json` (an encoding error or the error of `check`), the checked values, and
@@ -59,18 +60,18 @@ from jali_params import cli, derive, hardness, jsonio, modulus, request  # noqa:
 DATA = TOOL / "tests" / "data"
 PLATFORM = f"{platform.system()} {platform.machine()}"
 # Rust sources whose logic `rustcheck` emulates; their hashes go into the provenance.
-EMULATED = ["src/params/mod.rs", "src/statement.rs", "src/lin.rs", "src/lnp.rs", "src/abdlop.rs",
-            "src/json.rs", "src/dcompress.rs", "src/math/int.rs", "src/math/ring.rs",
-            "src/math/moduli.rs", "src/rand/mod.rs"]
+EMULATED = ["lnp/src/params/mod.rs", "lnp/src/statement.rs", "lnp/src/lin.rs", "lnp/src/lnp.rs",
+            "lnp/src/abdlop.rs", "lnp/src/json.rs", "lnp/src/dcompress.rs", "core/src/math/int.rs",
+            "core/src/math/ring.rs", "core/src/math/moduli.rs", "core/src/rand/mod.rs"]
 SETS = {"kyber1024-d64": (3329, 2950), "kyber1024-d128": (3329, 2950),
         "demo": (4294962689, 2048)}
 BASE_FILES = {
-    "toy-d64": "src/params/sets/toy-d64.json",
-    "possession": "examples/fixtures/possession.json",
-    "tag-preimage-crt-d128": "tests/fixtures/params/tag-preimage-crt-d128.json",
-    "tag-preimage-crt-d64": "tests/fixtures/params/tag-preimage-crt-d64.json",
-    "dense-blocks-7": "tests/fixtures/params/dense-blocks-7.json",
-    "decoder-ranges": "tests/fixtures/params/decoder-ranges.json",
+    "toy-d64": "lnp/src/params/sets/toy-d64.json",
+    "possession": "lnp/examples/fixtures/possession.json",
+    "tag-preimage-crt-d128": "lnp/tests/fixtures/params/tag-preimage-crt-d128.json",
+    "tag-preimage-crt-d64": "lnp/tests/fixtures/params/tag-preimage-crt-d64.json",
+    "dense-blocks-7": "lnp/tests/fixtures/params/dense-blocks-7.json",
+    "decoder-ranges": "lnp/tests/fixtures/params/decoder-ranges.json",
     "kyber1024-d64": "tools/params/sets/kyber1024-d64.json",
     "kyber1024-d128": "tools/params/sets/kyber1024-d128.json",
     "demo": "tools/params/sets/demo.json",
@@ -89,7 +90,7 @@ OTHERS = {"linf-limit": ("linf", 1009), "placed-ajtai": ("placed", 12289),
 PROBE = 1099511627917
 
 VERIFIER = r'''//! A verifier written by tools/params/rust_reference.py; not part of the crate.
-use jali::{
+use jali_lnp::{
     Error,
     lin::{self, Block},
     math::{Poly, PolyMat, PolyVec, Ring, U256},
@@ -980,14 +981,15 @@ def run(a, work):
     crate = Path(a.crate).resolve()
     copy = work / "jali"
     shutil.copytree(crate, copy, ignore=shutil.ignore_patterns("target", ".git", "__pycache__"))
-    (copy / "examples" / "verify_sets.rs").write_text(VERIFIER)
-    manifest = (copy / "Cargo.toml").read_text()
+    lnp = copy / "lnp"
+    (lnp / "examples" / "verify_sets.rs").write_text(VERIFIER)
+    manifest = (lnp / "Cargo.toml").read_text()
     if 'name = "verify_sets"' not in manifest:
-        (copy / "Cargo.toml").write_text(
+        (lnp / "Cargo.toml").write_text(
             manifest + '\n[[example]]\nname = "verify_sets"\nrequired-features = ["serde"]\n')
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"))
-    build = ["cargo", "build", "--locked", "--release", "--features", "serde", "--example",
-             "verify_sets"]
+    build = ["cargo", "build", "--locked", "--release", "-p", "jali-lnp", "--features", "serde",
+             "--example", "verify_sets"]
     subprocess.run(build, cwd=copy, env=env, check=True)
     exe = work / "target" / "release" / "examples" / "verify_sets"
     rustc = subprocess.run(["rustc", "--version"], cwd=copy, capture_output=True, text=True,

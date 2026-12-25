@@ -200,7 +200,7 @@ verification (Orthus), challenge sets for degrees 128 and 256, a constant-time p
 
 ## Example and measurements
 
-`cargo run --release --example labrador -- r n bound` proves random constraints on $`r`$
+`cargo run --release -p jali-labrador --example labrador -- r n bound` proves random constraints on $`r`$
 vectors of $`n`$ polynomials with coefficients in $`[-\mathrm{bound},\mathrm{bound}]`$. With
 version 0.4.2 and its default features on an Apple M4, one thread, rustc 1.100.1, the least of
 three runs in each column at load average 4.0 to 4.2 (other processes ran), on 24 December 2026,

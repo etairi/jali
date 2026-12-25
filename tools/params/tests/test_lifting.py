@@ -13,7 +13,7 @@ Q = 1099511627917  # prime, 5 mod 8: toy-d64's modulus
 
 
 def toy():
-    return jsonio.load_params(common.read("src/params/sets/toy-d64.json"))
+    return jsonio.load_params(common.read("lnp/src/params/sets/toy-d64.json"))
 
 
 def statement(requirements, blocks=None, p=156, movable=None):

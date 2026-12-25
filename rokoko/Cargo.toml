@@ -1,0 +1,29 @@
+[package]
+name = "jali-rokoko"
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+description = "RoKoko (ePrint 2026/575): a lattice-based succinct argument for customizable constraint systems (R1CS, AIR, Plonkish) with its polynomial commitment, part of Jali"
+repository = "https://github.com/etairi/jali"
+documentation = "https://docs.rs/jali-rokoko"
+readme = "README.md"
+keywords = ["lattice", "snark", "polynomial-commitment", "post-quantum", "zero-knowledge"]
+categories = ["cryptography", "mathematics"]
+include = ["/src", "/docs/katex-header.html", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+
+[dependencies]
+jali-core = { version = "=0.5.0", path = "../core", default-features = false }
+
+[features]
+default = ["simd", "zeroize"]
+# The kernels of the core (AVX-512 IFMA, AVX-512F and VAES, NEON) for the transforms, products,
+# sums, folds and projections, with the outputs of the scalar code.
+simd = ["jali-core/simd"]
+zeroize = ["jali-core/zeroize"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cpubits, values("16", "32", "64"))'] }
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--html-in-header", "docs/katex-header.html"]
