@@ -113,11 +113,12 @@ jobs:
     # crates it depends on, and their tests compile from those files. The build directory lies
     # outside the checkout, so that an unpacked package does not find the workspace above it.
     runs-on: ubuntu-latest
-    env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}/target
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      # The runner's temporary directory, for the steps that follow (the job's own env cannot
+      # name the runner).
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: cargo package --locked --workspace
       - run: |
           cd "$CARGO_TARGET_DIR/package"
