@@ -6,9 +6,9 @@
 //! rings and moduli into those proofs, and an optional straight-line extractable mode adds
 //! Katsumata's transform.
 //!
-//! Part of Jali, whose crate `jali` gathers the proof systems: its README is the guide to this
-//! crate, and `docs/protocol.md` and `docs/security.md` in the repository describe the protocol
-//! and its guarantees.
+//! Part of Jali, whose crate `jali` gathers the proof systems. This crate's README is its guide,
+//! and `docs/protocol.md` and `docs/security.md` in the repository describe the protocol and its
+//! guarantees.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -41,3 +41,8 @@ pub use jali_core::test_utils;
 pub use jali_core::{Error, math, rand};
 use jali_core::{ct, par, sponge, transcript, wipe};
 pub use lnp::{Prover, Verifier};
+
+// The README's examples, compiled and run as doctests, so that CI checks them.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

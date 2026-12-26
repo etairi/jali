@@ -65,6 +65,11 @@ use sample::ChallengeSet;
 use statement::Relation;
 use std::sync::Arc;
 
+// The README's examples, compiled and run as doctests, so that CI checks them.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
 /// The most levels a proof may have.
 pub const MAX_LEVELS: u32 = 32;
 

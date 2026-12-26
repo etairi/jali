@@ -81,7 +81,7 @@ lnp = ["dep:jali-lnp"]
 labrador = ["dep:jali-labrador"]
 rokoko = ["dep:jali-rokoko"]
 # Off by default, since it costs time: turn it on wherever someone who must not learn the
-# witness may time the prover (README, "Constant time"). With it the LNP22 provers run in
+# witness may time the prover (jali-lnp's README, "Constant time"). With it the LNP22 provers run in
 # constant time on secrets, as far as checked (docs/security.md, LaBRADOR and RoKoko are not
 # covered): the constant-time Gaussian sampler (a scan of the whole table, the Bernoulli test
 # with a fixed amount of work), the constant-time exponential of the rejection tests, the

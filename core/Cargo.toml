@@ -48,10 +48,9 @@ serde_json.workspace = true
 
 [features]
 default = ["simd", "zeroize"]
-# The measures against timing side channels that cost time (the crate `jali`, README, "Constant
-# time"): the constant-time Gaussian sampler, the constant-time exponential, the arithmetic's
-# conditional moves and reciprocal reductions, and Arm's DIT. Without it nothing is claimed about
-# timing.
+# The measures against timing side channels that cost time (jali-lnp's README, "Constant time"):
+# the constant-time Gaussian sampler, the constant-time exponential, the arithmetic's conditional
+# moves and reciprocal reductions, and Arm's DIT. Without it nothing is claimed about timing.
 constant-time = ["dep:side-channel-toolkit"]
 # Memcheck's constant-time check: Valgrind client requests that mark what the protocols reveal by
 # design as defined (`src/ct.rs`). Implies `constant-time`.

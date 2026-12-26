@@ -4,6 +4,8 @@
 
 ### Changed
 
+- The README has badges, the example of proofs of constraint systems that the README of `jali`
+  had, which runs as a doctest, and the crate's security, measurements and tests.
 - The manifest inherits its edition, Rust version, license, repository, shared dependencies
   and lints from the workspace, and names an author.
 

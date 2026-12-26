@@ -6,6 +6,9 @@
 
 - The parameter check takes the M-SIS root Hermite factor from `jali-core`, with the same
   values bit for bit (checked on 5,000,000 random inputs on AArch64 and x86-64).
+- The README is the guide to LNP22 that the README of `jali` used to be, with badges: the usage,
+  the statement compiler, straight-line extraction, security, constant time, the features, the
+  parameter sets, the measurements and the tests. Its examples run as doctests.
 - The manifest inherits its edition, Rust version, license, repository, shared dependencies
   and lints from the workspace, and names an author.
 

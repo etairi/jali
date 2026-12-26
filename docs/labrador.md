@@ -1,7 +1,7 @@
 # LaBRADOR
 
-The module `jali::labrador` implements the succinct proof system LaBRADOR of Beullens and Seiler
-(BS23: ePrint 2022/1341, CRYPTO 2023). This note describes the protocol as implemented, its
+The crate `jali-labrador` (the module `jali::labrador`) implements the succinct proof system
+LaBRADOR of Beullens and Seiler (BS23: ePrint 2022/1341, CRYPTO 2023). This note describes the protocol as implemented, its
 parameters, its transcript and encoding, its security assumptions, and where it departs from the
 paper. Section, figure and theorem numbers refer to the ePrint version of 7 October 2022.
 

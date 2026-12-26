@@ -210,7 +210,7 @@ cost-model heuristics, as for the toolbox [estimate].
 The sets come from `tools/params/lnp_params.py extraction --shipped`, under the `delta` policy of
 the shipped sets, about 101 bits under core-SVP and not 128. `src/params/sets/*.extraction.json`
 are copies of the tool's output. The proof sizes are exact (`ExtractionParams::proof_bytes`),
-5.7 to 5.8 times the plain proof's. Over seeds 1 to 100 of the README's Kyber-shape instance,
+5.7 to 5.8 times the plain proof's. Over seeds 1 to 100 of the Kyber-shape instance of `jali-lnp`'s README,
 with version 0.2.0, proving took 1.30 to 1.49 times the plain mode's retired instructions and
 verifying 1.18 to 1.24 times (one thread, release build, rustc 1.100.0, Apple M4, read with
 `proc_pid_rusage`) [measured]. With version 0.1.1, over seeds 1 to 20, the ratios were 1.17 to

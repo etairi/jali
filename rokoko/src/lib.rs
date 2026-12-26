@@ -60,6 +60,11 @@ use params::COEFFICIENT_BOUND;
 use params::Chain;
 pub use params::Size;
 
+// The README's examples, compiled and run as doctests, so that CI checks them.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
 /// The modulus $`q=2^{50}-2687`$.
 pub const MODULUS: u64 = ring::Q;
 

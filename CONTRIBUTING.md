@@ -30,15 +30,15 @@ cargo deny check --all-features --workspace
 
 ## Slow tests
 
-Twenty-four tests are ignored in ordinary runs, and `.github/workflows/slow.yml` runs them
-nightly over the whole workspace. They are the seven proofs of `lnp/tests/tag_preimage.rs` in its
-forms, the dense maps of every block combination (`lnp/tests/block_combinations.rs`), the
-extended NTT oracle (`ntt_ten_thousand_pairs_per_prime`), the Gaussian sampler against its
-reference on 100,000 coefficients per width, the timings of both modes of the extractable
-toolbox, the searches that report LNP22's seeds and parameter shapes, LaBRADOR's test that every
-changed byte of a proof is refused, RoKoko's whole proofs at 2<sup>24</sup> and 2<sup>26</sup>
-coefficients with its benchmarks and speed probes, and one example of the README. Each takes up
-to minutes in a release build.
+Twenty-four tests are ignored in ordinary runs, and `.github/workflows/slow.yml` runs them nightly
+over the whole workspace. They are the seven proofs of `lnp/tests/tag_preimage.rs` in its forms, the
+dense maps of every block combination (`lnp/tests/block_combinations.rs`), the extended NTT oracle
+(`ntt_ten_thousand_pairs_per_prime`), the Gaussian sampler against its reference on 100,000
+coefficients per width, the timings of both modes of the extractable toolbox, the searches that
+report LNP22's seeds and parameter shapes, LaBRADOR's test that every changed byte of a proof is
+refused, RoKoko's whole proofs at 2<sup>24</sup> and 2<sup>26</sup> coefficients with its benchmarks
+and speed probes, and one example of `jali-lnp`'s README. Each takes up to minutes in a release
+build.
 
 ```sh
 cargo test --locked --workspace --release --all-features -- --ignored

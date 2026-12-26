@@ -7,6 +7,10 @@ versioning](https://semver.org); before 1.0, a minor version may break the API.
 
 ### Changed
 
+- The README is an overview, as for the other crates of the workspace: badges, the table of the
+  crates with their releases, the rules every crate follows, the use of `jali`, its features and
+  the build. The guide to LNP22 moved to the README of `jali-lnp`, and the example of proofs of
+  constraint systems to that of `jali-rokoko`.
 - A release of a crate is the push of its tag, `jali-vX.Y.Z` or `jali-<crate>-vX.Y.Z`, which
   `.github/workflows/release.yml` publishes to crates.io through trusted publishing, after it has
   checked the version, a dated CHANGELOG entry, the commit and CI (`CONTRIBUTING.md`, Releases).
