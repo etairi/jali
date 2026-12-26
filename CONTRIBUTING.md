@@ -23,7 +23,15 @@ RUSTFLAGS='--cfg cpubits="32"' cargo test --locked --workspace --release --all-f
 cargo check --locked --workspace --target i686-unknown-linux-gnu --all-features
 cargo check --locked --workspace --target wasm32-unknown-unknown --no-default-features
 cargo deny check --all-features --workspace
+# The static check of compiled code on Apple silicon or x86-64 Linux (needs ct-asmcheck, below):
+tools/asmcheck.sh
 ```
+
+`tools/asmcheck.sh` runs side-channel-toolkit's `ct-asmcheck` on probes of jali-core's
+constant-time primitives (`tools/asmcheck`) and, from inside the crate, of its AVX-512 kernels, in
+a copy of the tree, so that the probes inside the crate never enter a commit. Install the checker
+with `cargo install --locked side-channel-toolkit --version =0.2.7 --features asmcheck --bin
+ct-asmcheck`.
 
 `cargo docs` builds the API documentation with the KaTeX header, as docs.rs does. Set
 `RAYON_NUM_THREADS` to limit the threads of the `parallel` feature; outputs do not depend on it.

@@ -7,6 +7,9 @@ versioning](https://semver.org); before 1.0, a minor version may break the API.
 
 ### Changed
 
+- CI runs side-channel-toolkit's static check of compiled code (`tools/asmcheck.sh`) on probes of
+  jali-core's constant-time primitives and, from inside the crate, of its AVX-512 kernels, in an
+  Apple build and an x86-64 Linux build.
 - The README is an overview, as for the other crates of the workspace: badges, the table of the
   crates with their releases, the rules every crate follows, the use of `jali`, its features and
   the build. The guide to LNP22 moved to the README of `jali-lnp`, and the example of proofs of

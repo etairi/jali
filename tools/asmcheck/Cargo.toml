@@ -1,0 +1,18 @@
+[package]
+name = "jali-asmcheck"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Probes of jali-core's constant-time primitives and kernels for side-channel-toolkit's ct-asmcheck (tools/asmcheck.sh)"
+
+# A workspace of its own, outside the repository's: tools/asmcheck.sh builds it with a copy of the
+# workspace's Cargo.lock and the cfg that turns ctgrind's marks into marks the checker reads.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jali-core = { path = "../../core", features = ["constant-time", "ctgrind", "simd"] }
+side-channel-toolkit = { version = "0.2.7", default-features = false, features = ["std", "ctgrind"] }
+crypto-bigint = { version = "0.7.12", default-features = false }

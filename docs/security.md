@@ -95,20 +95,22 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   description of the register, version 2026.09).
 - **Checked by asmcheck.** side-channel-toolkit's static checker of compiled code (`asmcheck`,
   0.2.7) reports every branch, memory address and division that depends on a secret, on every path
-  of the code. It read probes of the primitives and kernels (local, outside the repository, and
-  those of the AVX-512 kernels call them directly, on tables copied onto the stack) in an Apple
-  build (aarch64-apple-darwin) and an x86-64 build (rustc 1.101.0, 2026-12-26). It found none in the
+  of the code. CI runs it (`tools/asmcheck.sh`) on probes of the primitives and kernels, those of
+  the AVX-512 kernels from inside the crate, calling the kernels directly on tables copied onto the
+  stack, in an Apple build (aarch64-apple-darwin) and an x86-64 Linux build. It finds none in the
   selections, comparisons and modular operations of `ct` in both builds, in the moments of the
-  rejection tests, the Montgomery transforms and products of `NttPlan` and the products in 32-bit
-  lanes in the Apple build, and in the AVX-512 kernels of the IFMA inverse transform and products,
-  the small CRT, the lazy products and the residues of centred values. It found the scalar tails of
-  three of these AVX-512 kernels in variable time, a division, a loop of subtractions and branches
-  on the value, which take the last values of a slice whose length is not a multiple of 8. No ring
-  of the crate has such a length, and the tails now compute as the vectors do. The checker takes
-  every value loaded from memory away from the stack for secret, so that it could not check the
-  transforms and the CRT in 32-bit lanes, whose tables lie deeper in memory, and it reports loads of
-  the permutation constants of the AVX-512 forward and Montgomery transforms that are false. The
-  Gaussian sampler's exact path is variable time, as below.
+  rejection tests and the Montgomery transforms and products of `NttPlan` in the Apple build, in the
+  products in 32-bit lanes on both targets, and in the AVX-512 kernels of the IFMA inverse transform
+  and products, the small CRT, the lazy products and the residues of centred values. On 2026-12-26
+  it found the scalar tails of three of these AVX-512 kernels in variable time, a division, a loop
+  of subtractions and branches on the value, which take the last values of a slice whose length is
+  not a multiple of 8. No ring of the crate has such a length, and the tails now compute as the
+  vectors do. The checker takes every value loaded from memory away from the stack for secret. So it
+  could not check the transforms and the CRT in 32-bit lanes, whose tables lie deeper in memory,
+  also with the plans and the tables of their primes copied onto the stack (the findings that remain
+  are loads of the tables and branches on their lengths), and it reports loads of the permutation
+  constants of the AVX-512 forward and Montgomery transforms that are false. The Gaussian sampler's
+  exact path is variable time, as below.
 - **Screened by dudect.** side-channel-toolkit's timing test (`timing::Test`, 0.2.7) timed the
   provers of the relations of `tests/ctgrind.rs`, seven in all: the possession relation at three
   proof moduli, the Kyber relation in both modes, and the relations with a large bound and with the
