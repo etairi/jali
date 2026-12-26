@@ -77,13 +77,6 @@ pub(crate) fn block_size(delta: f64) -> u32 {
     hi
 }
 
-/// The closed-form M-SIS root Hermite factor for rank `rank`, degree `d`, modulus `q` and
-/// Euclidean bound `bound`.
-pub(crate) fn msis_delta(bound: f64, rank: usize, d: usize, q: u64) -> f64 {
-    let l = bound.max(1.0).log2();
-    2f64.powf(l * l / (4.0 * rank as f64 * d as f64 * (q as f64).log2()))
-}
-
 impl Policy {
     /// Whether M-SIS of rank `rank` with bound `bound` meets the policy. With `margin` (the
     /// prover's choice) the conditions hold with room to spare, so that a verifier whose
@@ -100,7 +93,8 @@ impl Policy {
         if bound >= q as f64 {
             return false;
         }
-        let delta = msis_delta(bound, rank, d, q);
+        // The closed-form M-SIS root Hermite factor, with the bound at least 1.
+        let delta = jali_core::estimate::msis_delta(bound.max(1.0), (rank * d) as f64, q as f64);
         delta < delta_max && block_size(delta) >= self.min_block_size.saturating_add(extra)
     }
 

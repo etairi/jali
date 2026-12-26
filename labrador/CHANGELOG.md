@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The policy takes the M-SIS root Hermite factor from `jali-core`, with the same values bit
+  for bit (checked on 5,000,000 random inputs on AArch64 and x86-64).
+
 ## [0.5.0] - 2026-12-26
 
 The module `labrador` of `jali` 0.4.4 as a crate of its own: see `jali`'s CHANGELOG for its history.

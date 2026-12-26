@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- `estimate::msis_delta`, the closed-form Module-SIS root Hermite factor, which `jali-lnp`'s
+  parameter check and `jali-labrador`'s policy each computed on their own. Internal, hidden API.
+
 ## [0.5.0] - 2026-12-26
 
 The shared base of `jali` 0.4.4 (its modules `math`, `rand` and `codec` without the proofs'

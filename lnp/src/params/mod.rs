@@ -377,7 +377,7 @@ impl TboxParams {
         }
         let b1 = 2.0 * s1 * ((2 * (self.m1 + z) * self.degree) as f64).sqrt();
         let bound = 4.0 * eta as f64 * (b1 * b1 + 4.0 * b * b).sqrt();
-        let msis_delta = (2.0f64).powf(bound.log2().powi(2) / (4.0 * nd * q_float.log2()));
+        let msis_delta = jali_core::estimate::msis_delta(bound, nd, q_float);
         if !msis_delta.is_finite() || msis_delta >= 1.0044 || bound >= q_float {
             return Err(Error::Parameter("MSIS estimate"));
         }

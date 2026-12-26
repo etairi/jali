@@ -474,7 +474,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jali"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jali-core",
  "jali-labrador",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "jali-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "aes",
  "cmov",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "jali-labrador"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jali-core",
  "zeroize",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "jali-lnp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "criterion",
  "crypto-bigint",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "jali-rokoko"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jali-core",
 ]

@@ -1,6 +1,6 @@
 [package]
 name = "jali-rokoko"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -13,7 +13,7 @@ categories = ["cryptography", "mathematics"]
 include = ["/src", "/docs/katex-header.html", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 [dependencies]
-jali-core = { version = "=0.5.0", path = "../core", default-features = false }
+jali-core = { version = "=0.5.1", path = "../core", default-features = false }
 
 [features]
 default = ["simd", "zeroize"]

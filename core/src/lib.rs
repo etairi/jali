@@ -34,6 +34,8 @@ pub mod codec;
 #[doc(hidden)]
 pub mod ct;
 mod error;
+#[doc(hidden)]
+pub mod estimate;
 // The duplex sponge and codecs of draft-irtf-cfrg-fiat-shamir-04, under the transcript.
 #[doc(hidden)]
 pub mod fiat_shamir;

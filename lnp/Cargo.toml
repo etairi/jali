@@ -1,6 +1,6 @@
 [package]
 name = "jali-lnp"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -28,7 +28,7 @@ include = [
 ]
 
 [dependencies]
-jali-core = { version = "=0.5.0", path = "../core", default-features = false }
+jali-core = { version = "=0.5.1", path = "../core", default-features = false }
 crypto-bigint = { version = "0.7.10", features = ["zeroize"] }
 rand_core = "0.10"
 zeroize = { version = "1.9", features = ["derive"] }
@@ -39,7 +39,7 @@ side-channel-toolkit = { version = "0.2.7", optional = true, default-features = 
 rayon = { version = "1.3", optional = true }
 
 [dev-dependencies]
-jali-core = { version = "=0.5.0", path = "../core", default-features = false, features = ["test-helpers"] }
+jali-core = { version = "=0.5.1", path = "../core", default-features = false, features = ["test-helpers"] }
 hex = "0.4"
 shake = "0.1"
 num-bigint = "0.4.4"
