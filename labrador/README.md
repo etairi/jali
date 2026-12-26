@@ -75,13 +75,14 @@ the paper.
   leaves zero knowledge aside. Use them where the witness may leak, such as aggregating
   signatures, or under a zero-knowledge layer.
 - **Knowledge soundness** of one level is Theorem 5.1 of the paper, with a projection slack of
-  √(337/30) ≈ 3.35 instead of √(128/30). A level's error is about 2<sup>−124.5</sup>, and levels
-  compose by adding their errors. The non-interactive proof rests on Fiat–Shamir in the
-  random-oracle model.
+  √(337/30) ≈ 3.35 instead of √(128/30). A level's error is about 2<sup>−124.3</sup>, from the
+  measured size of the challenge set and, for the projection, a vector of Wang and Xiang (LEASH,
+  ePrint 2026/2898, §3.3) that exceeds the paper's 2<sup>−128</sup>. Levels compose by adding
+  their errors. The non-interactive proof rests on Fiat–Shamir in the random-oracle model.
 - **Parameters chosen by the prover.** The prover sends each level's parameters before its
   messages, and the verifier checks the theorem's conditions for the values sent. The hardness
-  estimate is a cost model, and the projection lemma substitutes a normal distribution for the
-  projection's entries.
+  estimate is a cost model. The projection lemma's bound is a heuristic: it rests on a normal
+  approximation, and no bound for every vector is proven.
 - **Variable time.** The feature `constant-time` of `jali-core` does not cover this crate: its
   prover runs in variable time in every build, and nothing is claimed about its timing.
 
@@ -119,7 +120,10 @@ The tests check the products against a schoolbook oracle, the decompositions and
 trips, the challenges' shape and operator norm, and the projection's binomial law. They prove and
 verify statements of several sizes, shapes and moduli, refuse a witness that does not satisfy its
 statement, and reject changed proofs, statements, seeds and contexts, and among the slow tests a
-proof with any one byte changed. Proofs are deterministic, which a test checks too. The
+proof with any one byte changed. The all-one witness of LEASH §3.1, for which the paper's
+parameter recipe overruns its norm budget, proves at 7 and at 512 polynomials per vector, and
+a slow test measures the share of challenge draws that the filter accepts over a million draws.
+Proofs are deterministic, which a test checks too. The
 repository's [CONTRIBUTING.md](https://github.com/etairi/jali/blob/main/CONTRIBUTING.md) lists
 the checks.
 

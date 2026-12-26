@@ -101,6 +101,38 @@ fn challenges_have_the_shape_and_operator_norm_of_the_set() {
     eprintln!("challenge draws per accepted challenge: {mean:.2}");
 }
 
+/// The share of draws that the operator-norm filter accepts, over a million draws of BS23's set
+/// at degree 64. `docs/labrador.md` takes the size of the challenge set from it: the
+/// $`\binom{64}{41}\binom{41}{10}2^{41}\approx2^{128.088}`$ draws times the share. Printed with
+/// its 95 % interval, and checked against the share that the documentation states.
+#[test]
+#[ignore = "slow: a million challenge draws"]
+fn the_filter_accepts_the_documented_share_of_a_million_draws() {
+    const DOCUMENTED_SHARE: f64 = 0.1693;
+    let set = ChallengeSet::for_degree(64).unwrap();
+    let ring = eta_ring();
+    let (mut draws, mut accepted, mut index) = (0u64, 0u64, 0u32);
+    while draws < 1_000_000 {
+        let (_, n) = set.sample_counting(&[9u8; 32], index, &ring).unwrap();
+        draws += u64::from(n);
+        accepted += 1;
+        index += 1;
+    }
+    let share = accepted as f64 / draws as f64;
+    let half_width = 1.96 * (share * (1.0 - share) / draws as f64).sqrt();
+    let log_size = 128.088_124 + share.log2();
+    eprintln!(
+        "accepted {accepted} of {draws} draws: {share:.5} ± {half_width:.5} (1/{:.3}), |C| about \
+         2^{log_size:.3}, 2/|C| about 2^{:.3}",
+        1.0 / share,
+        1.0 - log_size
+    );
+    assert!(
+        (share - DOCUMENTED_SHARE).abs() < 2.0 * half_width,
+        "the share {share} moved from the documented {DOCUMENTED_SHARE}"
+    );
+}
+
 #[test]
 fn only_degree_64_has_a_challenge_set() {
     for d in [128, 256] {

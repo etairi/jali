@@ -160,19 +160,32 @@ checked, so that each witness has one encoding, and no byte may follow.
 
 - **Knowledge soundness** of one level is BS23 Theorem 5.1 under the conditions above, with
   slack $`\sqrt{337/30}\approx3.35`$ instead of $`\sqrt{128/30}`$. The paper sums its error
-  terms to $`2^{-125}`$. Here the challenge set after the operator-norm filter has about
-  $`2^{128.09}/5.77\approx2^{125.6}`$ elements (the count before the filter is exact, the
-  acceptance rate is measured), so the term $`2/|\mathcal C|`$ is about $`2^{-124.6}`$, and a
-  level's error is about $`2^{-124.5}`$. Levels compose by BS23 Lemma 3.7, which adds their
-  errors.
+  terms to less than $`2^{-125}`$ (App. B): $`2^{-128}`$ for the projection (Lemma 4.2),
+  $`q^{-\lceil128/\log q\rceil}`$, $`q^{-d/2}`$ and $`2/|\mathcal C|`$ with
+  $`|\mathcal C|>2^{128}`$. Two of them are larger here. The challenge set after the
+  operator-norm filter has $`\binom{64}{41}\binom{41}{10}2^{41}\cdot0.1693\approx2^{125.53}`$
+  elements: the count before the filter is exact, and the share that passes, 169,297 of
+  1,000,007 draws ($`\pm0.0007`$ at 95 %), is measured by the slow test
+  `the_filter_accepts_the_documented_share_of_a_million_draws`. So $`2/|\mathcal C|`$ is about
+  $`2^{-124.53}`$. For the projection, Wang and Xiang (LEASH, ePrint 2026/2898, §3.3) give a
+  vector that meets the premises of Lemma 4.2 and falls below its bound with probability about
+  $`2^{-126.89}`$, more than twice $`2^{-128}`$. With that value, a level's error is about
+  $`2^{-124.3}`$ (the other two terms are $`2^{-160}`$ and $`2^{-1024}`$ for $`q=2^{32}-99`$).
+  The term $`2/|\mathcal C|`$ alone exceeds $`2^{-128}`$, so a smaller error needs a larger
+  challenge set. Levels compose by BS23 Lemma 3.7, which adds their errors.
 - **Parameters chosen by the prover.** The paper fixes the parameters. Here the prover sends
   them before each level's messages, and the verifier checks the theorem's conditions for the
   values sent, so every accepted level is one the theorem covers.
 - **Fiat–Shamir.** The non-interactive proof rests on the random-oracle heuristic, with the
   usual loss in the number of oracle queries. The Toolkit paper (ePrint 2026/1289, App. B.4)
   discusses the compilation of LaBRADOR through predicate special soundness.
-- **Heuristics.** The projection lemma (BS23 Lemma 4.1) substitutes a normal distribution for
-  the projection entries. The hardness estimate is a cost model. The completeness analysis is
+- **Heuristics.** The projection lemmas (BS23 Lemmas 4.1 and 4.2) state their bounds only
+  approximately, from normal approximations of the projection (Lemma 4.2 through the
+  Berry–Esseen theorem, App. A). Beyond that substitution, the bound of Lemma 4.2 does not hold
+  for every vector: the vector of LEASH §3.3, with a first coordinate $`2^{21}`$, 100 ones and
+  27 zeros, reaches about $`2^{-126.89}`$. That is the largest value known here, and the level
+  error above takes it, but no bound for every vector is proven. The hardness estimate is a
+  cost model. The completeness analysis is
   heuristic, which only affects how often the prover restarts.
 - **Variable time.** The feature `constant-time` does not cover LaBRADOR (`security.md`): its
   prover runs in variable time in every build, and nothing is claimed about its timing.
@@ -228,7 +241,13 @@ the first version the last witness took 63,939 bytes and the proof 85,490.
   P. Steuer. A Toolkit for Succinct Lattice-Based Zero Knowledge Proofs. Cryptology ePrint
   Archive, Paper 2026/1289.
 - V. Lyubashevsky and G. Seiler. Short, Invertible Elements in Partially Splitting Cyclotomic
-  Rings and Applications to Lattice-Based Zero-Knowledge Proofs. EUROCRYPT 2018. (Invertibility
-  of challenge differences.)
+  Rings and Applications to Lattice-Based Zero-Knowledge Proofs. EUROCRYPT 2018. Cryptology
+  ePrint Archive, Paper 2017/523. (Invertibility of challenge differences: by Corollary 1.2 of
+  the ePrint version with $`k=2`$, since $`q\equiv5\pmod8`$, every $`y`$ with
+  $`0<\|y\|_\infty<\sqrt{q/2}`$ is invertible, and the coefficients of a difference of two
+  challenges are at most 4 in magnitude.)
+- X. Wang and J. Xiang. LEASH: When LaBRADOR's Guarantees Go Astray. Cryptology ePrint Archive,
+  Paper 2026/2898. (The projection bound above, and the all-one witness of §3.1, which
+  `labrador/tests/leash_all_one.rs` proves.)
 - C. Gentry, S. Halevi and V. Lyubashevsky. Practical Non-interactive Publicly Verifiable Secret
   Sharing with Thousands of Parties. EUROCRYPT 2022. (The modular Johnson–Lindenstrauss lemma.)
