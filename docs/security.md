@@ -109,6 +109,21 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   transforms and the CRT in 32-bit lanes, whose tables lie deeper in memory, and it reports loads of
   the permutation constants of the AVX-512 forward and Montgomery transforms that are false. The
   Gaussian sampler's exact path is variable time, as below.
+- **Screened by dudect.** side-channel-toolkit's timing test (`timing::Test`, 0.2.7) timed the
+  provers of the relations of `tests/ctgrind.rs`, seven in all: the possession relation at three
+  proof moduli, the Kyber relation in both modes, and the relations with a large bound and with the
+  forms of the witness mapping in the plain mode. It compared a sparse fixed witness with dense
+  random ones (local harness, outside the repository, rustc 1.101.0, 2026-12-26). Both classes draw
+  a fresh seed of the prover for every proof, so that the restarts of rejection sampling follow the
+  same law in both, and a statement that depends on its witness is compiled for every input of
+  either class, outside the timed window. No test flagged, at most |t| = 2.80 against the threshold
+  4.5: on an Intel Xeon 8581C (a Google Cloud c4-standard-16, each relation pinned to a core of its
+  own, 20,000 to 50,000 measurements per relation) with the AVX-512 kernels and with the scalar code
+  (`JALI_SCALAR`), and on an Apple M4 with DIT (10,000 to 20,000 measurements, at a load average of
+  8.6 from other programs). A control with the fixed witness in both classes did not flag either.
+  The restarts make the proving time vary, so that the screen could only have found differences of
+  the means of about 3 % to 10 % of it. A screen is evidence about these machines and inputs, not
+  proof.
 - **Zeroization is best effort.** Owned polynomial, transform, witness and random-state buffers
   are wiped on drop, and so are seeds, once received, and the keys derived from them, with the
   feature `zeroize` (on by default). Without it nothing is wiped by itself, and explicit calls of
