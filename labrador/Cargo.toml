@@ -1,11 +1,12 @@
 [package]
 name = "jali-labrador"
 version = "0.5.1"
-edition = "2024"
-rust-version = "1.95"
-license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
 description = "LaBRADOR (Beullens and Seiler, CRYPTO 2023, ePrint 2022/1341): a lattice-based succinct proof system for dot-product constraints over short witnesses, part of Jali"
-repository = "https://github.com/etairi/jali"
+repository.workspace = true
 documentation = "https://docs.rs/jali-labrador"
 readme = "README.md"
 keywords = ["lattice", "labrador", "succinct", "post-quantum", "snark"]
@@ -13,8 +14,8 @@ categories = ["cryptography", "mathematics"]
 include = ["/src", "/examples", "/docs/katex-header.html", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 [dependencies]
-jali-core = { version = "=0.5.1", path = "../core", default-features = false }
-zeroize = { version = "1.9", features = ["derive"] }
+jali-core.workspace = true
+zeroize.workspace = true
 
 [features]
 default = ["simd", "zeroize"]
@@ -27,8 +28,8 @@ zeroize = ["jali-core/zeroize"]
 # number of threads.
 parallel = ["jali-core/parallel"]
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cpubits, values("16", "32", "64"))'] }
+[lints]
+workspace = true
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--html-in-header", "docs/katex-header.html"]

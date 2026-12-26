@@ -6,6 +6,8 @@
 
 - `estimate::msis_delta`, the closed-form Module-SIS root Hermite factor, which `jali-lnp`'s
   parameter check and `jali-labrador`'s policy each computed on their own. Internal, hidden API.
+- The manifest inherits its edition, Rust version, license, repository, shared dependencies
+  and lints from the workspace, and names an author.
 
 ## [0.5.0] - 2026-12-26
 

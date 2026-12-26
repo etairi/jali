@@ -3,6 +3,13 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
+## [Unreleased]
+
+### Changed
+
+- The manifest inherits its edition, Rust version, license, repository, shared dependencies
+  and lints from the workspace, and names an author.
+
 ## [0.5.0] - 2026-12-26
 
 The proofs and transcripts are those of 0.4.4.

@@ -1,11 +1,12 @@
 [package]
 name = "jali-rokoko"
 version = "0.5.1"
-edition = "2024"
-rust-version = "1.95"
-license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
 description = "RoKoko (ePrint 2026/575): lattice-based succinct proofs of customizable constraint systems (R1CS, AIR, Plonkish), part of Jali"
-repository = "https://github.com/etairi/jali"
+repository.workspace = true
 documentation = "https://docs.rs/jali-rokoko"
 readme = "README.md"
 keywords = ["lattice", "snark", "r1cs", "ccs", "post-quantum"]
@@ -13,7 +14,7 @@ categories = ["cryptography", "mathematics"]
 include = ["/src", "/docs/katex-header.html", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 [dependencies]
-jali-core = { version = "=0.5.1", path = "../core", default-features = false }
+jali-core.workspace = true
 
 [features]
 default = ["simd", "zeroize"]
@@ -22,8 +23,8 @@ default = ["simd", "zeroize"]
 simd = ["jali-core/simd"]
 zeroize = ["jali-core/zeroize"]
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cpubits, values("16", "32", "64"))'] }
+[lints]
+workspace = true
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--html-in-header", "docs/katex-header.html"]
