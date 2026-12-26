@@ -172,7 +172,7 @@ impl BitWriter {
     }
     /// Write exactly `bits` low bits of a 256-bit value, rejecting truncation.
     pub fn unsigned_u256(&mut self, value: &U256, bits: u32) -> Result<(), Error> {
-        if bits > 256 || value.bits_vartime() > bits {
+        if bits > 256 || value.bit_width_vartime() > bits {
             return Err(Error::Encoding);
         }
         let bytes = value.to_le_bytes();
@@ -187,7 +187,7 @@ impl BitWriter {
         if modulus < &U256::from_u8(2) || value >= modulus {
             return Err(Error::Encoding);
         }
-        self.unsigned_u256(value, modulus.wrapping_sub(&U256::ONE).bits_vartime())
+        self.unsigned_u256(value, modulus.wrapping_sub(&U256::ONE).bit_width_vartime())
     }
     /// Gaussian code: signed unary quotient and two's-complement remainder.
     /// `max_unary` is an explicit resource limit on the quotient's code length.
@@ -523,7 +523,7 @@ impl<'a> BitReader<'a> {
         if modulus < &U256::from_u8(2) {
             return Err(Error::Parameter("codec modulus"));
         }
-        let value = self.unsigned_u256(modulus.wrapping_sub(&U256::ONE).bits_vartime())?;
+        let value = self.unsigned_u256(modulus.wrapping_sub(&U256::ONE).bit_width_vartime())?;
         if &value >= modulus {
             return Err(Error::Encoding);
         }

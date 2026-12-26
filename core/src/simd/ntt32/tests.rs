@@ -95,7 +95,7 @@ fn product(k: usize) -> U512 {
 
 /// `x y`, without overflow for the products of these tests, below $`2^{480}`$.
 fn times(x: &U512, y: u128) -> U512 {
-    assert!(x.bits_vartime() + 128 - y.leading_zeros() <= 480);
+    assert!(x.bit_width_vartime() + 128 - y.leading_zeros() <= 480);
     x.wrapping_mul(&U512::from_u128(y))
 }
 

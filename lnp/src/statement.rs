@@ -1163,7 +1163,7 @@ fn bound_from_words(low: u128, high: u128, top: u64) -> Bound {
 }
 /// A value below $`2^{256}`$, and [`Error::Overflow`] otherwise.
 fn narrow_bound(x: Bound) -> Result<U256, Error> {
-    if x.bits_vartime() > 256 {
+    if x.bit_width_vartime() > 256 {
         return Err(Error::Overflow);
     }
     Ok(x.resize::<{ U256::LIMBS }>())

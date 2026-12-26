@@ -630,7 +630,7 @@ fn compression_matches_its_definition_at_every_wide_prime() {
         (power_minus(255, 19), 781764),
         (power_minus(256, 435), 325500),
     ] {
-        let top = q.bits_vartime() - 1;
+        let top = q.bit_width_vartime() - 1;
         for d_bits in [0, 1, 13, 64, top] {
             check_compression(q, gamma, d_bits, u64::from(top) * 1000 + u64::from(d_bits));
         }
@@ -651,7 +651,7 @@ fn wide_codes_round_trip_and_refuse_values_outside_their_range() {
         power_minus(256, 435),
         U256::MAX,
     ] {
-        let bits = modulus.wrapping_sub(&U256::ONE).bits_vartime();
+        let bits = modulus.wrapping_sub(&U256::ONE).bit_width_vartime();
         let mut values: Vec<U256> = (0..64)
             .map(|_| random_u256(&mut rng).rem_vartime(&modulus.to_nz().unwrap()))
             .collect();
@@ -669,7 +669,7 @@ fn wide_codes_round_trip_and_refuse_values_outside_their_range() {
         }
         r.finish().unwrap();
         // The code of the modulus itself, where it fits the width, is refused by the reader.
-        if modulus.bits_vartime() <= bits {
+        if modulus.bit_width_vartime() <= bits {
             let mut w = BitWriter::new();
             w.unsigned_u256(&modulus, bits).unwrap();
             let bytes = w.finish();

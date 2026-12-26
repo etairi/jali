@@ -169,7 +169,7 @@ impl Divisor64 {
 /// Number of significant bits; zero for zero.
 #[doc(hidden)]
 pub fn bits(x: &U256) -> u32 {
-    x.bits_vartime()
+    x.bit_width_vartime()
 }
 
 /// $`2^k`$, or `None` from $`k=256`$ on.

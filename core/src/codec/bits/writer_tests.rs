@@ -39,7 +39,7 @@ impl Bitwise {
         self.unsigned(value, 128 - (modulus - 1).leading_zeros())
     }
     fn unsigned_u256(&mut self, value: &U256, bits: u32) -> Result<(), Error> {
-        if bits > 256 || value.bits_vartime() > bits {
+        if bits > 256 || value.bit_width_vartime() > bits {
             return Err(Error::Encoding);
         }
         for i in 0..bits {
@@ -51,7 +51,7 @@ impl Bitwise {
         if modulus < &U256::from_u8(2) || value >= modulus {
             return Err(Error::Encoding);
         }
-        self.unsigned_u256(value, modulus.wrapping_sub(&U256::ONE).bits_vartime())
+        self.unsigned_u256(value, modulus.wrapping_sub(&U256::ONE).bit_width_vartime())
     }
     fn gaussian(&mut self, z: i128, log_sigma: u32, max_unary: usize) -> Result<(), Error> {
         if log_sigma > crate::rand::MAX_LOG_SIGMA {

@@ -112,7 +112,7 @@ proptest! {
     /// and its code, where the width holds it, by the reader.
     #[test]
     fn wide_bit_codes_round_trip_and_are_canonical(ops in prop::collection::vec(wide_op(), 0..24)) {
-        let width = |m: &U256| m.wrapping_sub(&U256::ONE).bits_vartime();
+        let width = |m: &U256| m.wrapping_sub(&U256::ONE).bit_width_vartime();
         let mut w = BitWriter::new();
         for (value, modulus, uniform) in &ops {
             if *uniform {
@@ -134,7 +134,7 @@ proptest! {
         }
         prop_assert!(r.finish().is_ok());
         for (_, modulus, _) in &ops {
-            if modulus.bits_vartime() == width(modulus) {
+            if modulus.bit_width_vartime() == width(modulus) {
                 let mut w = BitWriter::new();
                 w.unsigned_u256(modulus, width(modulus)).unwrap();
                 let bytes = w.finish();

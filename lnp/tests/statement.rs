@@ -449,7 +449,7 @@ fn integer_bounds_with_coefficients_above_2_128_match_big_integers() {
         power_minus(200, 75),
         power_minus(255, 19),
     ] {
-        let (pb, bits) = (big(&p), p.bits_vartime());
+        let (pb, bits) = (big(&p), p.bit_width_vartime());
         let ring = Ring::with_modulus(p, 64).unwrap();
         let centred = |v: &BigInt| if v * 2 > pb { v - &pb } else { v.clone() };
         for trial in 0..8u64 {

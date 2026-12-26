@@ -93,7 +93,7 @@ pub fn ns(modulus: &U256) -> Option<usize> {
         return None;
     }
     // 256^k >= M  <=>  8k >= bits(M - 1)
-    Some((modulus.wrapping_sub(&U256::ONE).bits_vartime() as usize).div_ceil(8))
+    Some((modulus.wrapping_sub(&U256::ONE).bit_width_vartime() as usize).div_ceil(8))
 }
 
 /// `DecodeUint(buf, M)`: `LE2IP(buf) mod M`, for a `buf` of at most 64 bytes (the caller

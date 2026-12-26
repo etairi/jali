@@ -123,7 +123,7 @@ fn bounds(eta: u64, d: usize) -> Result<Arc<Bounds>, Error> {
 /// $`t\le1344`$ of the threshold.
 fn beyond(norm: &U1024, j: usize, threshold: &U2048) -> bool {
     let e = 1u32 << (6 - j);
-    let (b, t) = (norm.bits_vartime(), threshold.bits_vartime());
+    let (b, t) = (norm.bit_width_vartime(), threshold.bit_width_vartime());
     if b == 0 {
         return false;
     }

@@ -147,7 +147,7 @@ fn tampered_proofs_are_rejected() {
 /// $`a^k`$ in the proof ring, by square and multiply.
 fn power(a: &Poly, k: &U256) -> Poly {
     let mut out = Poly::constant(a.ring().clone(), 1);
-    for i in (0..k.bits()).rev() {
+    for i in (0..k.bit_width()).rev() {
         out = out.mul(&out).unwrap();
         if k.bit(i).into() {
             out = out.mul(a).unwrap();

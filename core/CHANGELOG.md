@@ -4,6 +4,10 @@
 
 ### Changed
 
+- crypto-bigint 0.7.12 at least, the version that new dependents get: it renames `bits` and
+  `bits_vartime` to `bit_width` and `bit_width_vartime`, which this crate now calls. Over seven
+  LNP22 relations and eight LaBRADOR shapes it retired 0.02 % to 0.13 % fewer instructions than
+  0.7.10 on an Apple M4, with the same proofs.
 - `estimate::msis_delta`, the closed-form Module-SIS root Hermite factor, which `jali-lnp`'s
   parameter check and `jali-labrador`'s policy each computed on their own. Internal, hidden API.
 - `math::digits`, the balanced digits that `jali-labrador` and `jali-rokoko` cut each on their
