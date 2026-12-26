@@ -5,34 +5,17 @@
 //! integers: $`d_i\in[-2^{b-1},2^{b-1})`$ for $`i<\ell-1`$, and the top digit takes whatever the
 //! window does not hold, so it leaves that range only when $`c`$ is outside
 //! $`[-K,2^{b\ell}-K)`$, $`K=2^{b-1}\sum_{i<\ell}2^{bi}`$. Zero has zero digits. Windows of at
-//! least 51 bits hold every centred residue, so their digits are all balanced.
+//! least 51 bits hold every centred residue, so their digits are all balanced. These are the
+//! digits of `jali_core::math::digits`, read here through its offset form for powers of two
+//! ([`Pow2`]), which LaBRADOR's decompositions in odd bases share in their general form.
 use super::ring::{D, Q, center, from_slots, to_slots};
+use crate::math::digits::Pow2;
 
 /// The most digits of a decomposition.
 pub(crate) const MAX_CHUNKS: usize = 16;
 
 /// The largest window $`b\ell`$ the decomposition handles.
 pub(crate) const MAX_WINDOW: u32 = 62;
-
-/// The offset $`K`$ of base $`2^b`$ with `chunks` digits.
-fn offset(b: u32, chunks: usize) -> i64 {
-    let half = 1i64 << (b - 1);
-    (0..chunks).map(|i| half << (b as usize * i)).sum()
-}
-
-#[cfg(test)]
-/// The digits of one centred coefficient `c`, into `out[..chunks]`.
-#[inline(always)]
-pub(crate) fn digits_of(c: i64, b: u32, chunks: usize, k: i64, out: &mut [i64]) {
-    debug_assert!(b >= 1 && b * chunks as u32 <= MAX_WINDOW);
-    let s = c + k;
-    let half = 1i64 << (b - 1);
-    let mask = (1i64 << b) - 1;
-    for (i, d) in out.iter_mut().enumerate().take(chunks - 1) {
-        *d = ((s >> (b as usize * i)) & mask) - half;
-    }
-    out[chunks - 1] = (s >> (b as usize * (chunks - 1))) - half;
-}
 
 #[cfg(test)]
 /// Decompose one element given by its slots `a`: digit plane `i` goes to
@@ -149,7 +132,7 @@ fn decompose_generic(
 }
 
 /// The digits of the 128 centred coefficients of an element, plane by plane, in loops the
-/// compiler vectorizes ([`crate::vectorize::vectorize_wide`]), as [`digits_of`] computes them.
+/// compiler vectorizes ([`crate::vectorize::vectorize_wide`]), as [`Pow2::digits`] gives them.
 /// Every digit is below $`q`$ in magnitude: the top one is at most $`(q/2+K)/2^{b(\ell-1)}`$.
 struct Digits<'a> {
     f: &'a [u64],
@@ -164,9 +147,7 @@ impl crate::vectorize::Vectorize for Digits<'_> {
     #[inline(always)]
     fn run(self) -> u64 {
         let Digits { f, b, chunks, out } = self;
-        let k = offset(b, chunks);
-        let half = 1i64 << (b - 1);
-        let mask = (1i64 << b) - 1;
+        let digits = Pow2::new(b, chunks);
         let mut s = [0i64; D];
         let mut largest = 0u64;
         for (x, &v) in s.iter_mut().zip(f) {
@@ -177,17 +158,16 @@ impl crate::vectorize::Vectorize for Digits<'_> {
             };
             let m = if v >= Q { u64::MAX } else { c.unsigned_abs() };
             largest = largest.max(m);
-            *x = c.wrapping_add(k);
+            *x = digits.shift(c);
         }
         for (i, plane) in out.iter_mut().enumerate().take(chunks) {
-            let shift = b as usize * i;
             if i + 1 < chunks {
                 for (d, &x) in plane.iter_mut().zip(&s) {
-                    *d = ((x >> shift) & mask) - half;
+                    *d = digits.lower(x, i);
                 }
             } else {
                 for (d, &x) in plane.iter_mut().zip(&s) {
-                    *d = (x >> shift) - half;
+                    *d = digits.top(x, i);
                 }
             }
         }
@@ -264,7 +244,7 @@ mod tests {
         ];
         let mut d = [0i64; 64];
         for &(b, l) in &cases {
-            let k = offset(b, l);
+            let p = Pow2::new(b, l);
             let window = b as usize * l;
             let half = 1i64 << (b - 1);
             for t in 0..3000 {
@@ -274,13 +254,14 @@ mod tests {
                     2 => -((Q / 2) as i64),
                     _ => center(rng.residue()) >> (rng.next() % 50),
                 };
-                digits_of(c, b, l, k, &mut d);
+                p.digits(c, &mut d);
                 let back: i128 = (0..l).map(|i| (d[i] as i128) << (b as usize * i)).sum();
                 assert_eq!(back, c as i128, "b={b} l={l} c={c}");
                 for &x in &d[..l - 1] {
                     assert!((-half..half).contains(&x));
                 }
-                let fits = window >= 64 || (c + k >= 0 && c + k < (1i64 << window));
+                let s = p.shift(c);
+                let fits = window >= 64 || (s >= 0 && s < (1i64 << window));
                 if fits {
                     assert!((-half..half).contains(&d[l - 1]), "b={b} l={l} c={c}");
                 }
@@ -329,7 +310,7 @@ mod tests {
 
     /// The planes without coefficients (the fused SIMD kernel where it runs) equal the planes
     /// computed digit by digit, on edge values and on random inputs of every size, and the
-    /// coefficients equal [`digits_of`] where the digits fit `i32`.
+    /// coefficients equal [`Pow2::digits`] where the digits fit `i32`.
     #[test]
     fn planes_with_and_without_coefficients_agree() {
         let mut rng = TestRng(22);
@@ -357,7 +338,7 @@ mod tests {
             (31, 2),
             (16, 1),
         ] {
-            let k = offset(b, l);
+            let p = Pow2::new(b, l);
             for t in 0..40 {
                 let f: Vec<u64> = (0..D)
                     .map(|i| match t {
@@ -376,7 +357,7 @@ mod tests {
                 assert_eq!((m1, m2), (largest, largest));
                 let mut d = [0i64; MAX_CHUNKS];
                 let fits = f.iter().all(|&x| {
-                    digits_of(center(x), b, l, k, &mut d);
+                    p.digits(center(x), &mut d);
                     d[..l].iter().all(|&v| i32::try_from(v).is_ok())
                 });
                 if !fits {
@@ -390,7 +371,7 @@ mod tests {
                 digit_coefficients(&f, b, l, &mut only, stride);
                 assert_eq!(only, coef);
                 for (j, &x) in f.iter().enumerate() {
-                    digits_of(center(x), b, l, k, &mut d);
+                    p.digits(center(x), &mut d);
                     for i in 0..l {
                         assert_eq!(i64::from(coef[i * stride + j]), d[i]);
                     }

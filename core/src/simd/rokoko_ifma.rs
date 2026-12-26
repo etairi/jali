@@ -553,8 +553,8 @@ pub(super) fn from_slots(t: &SlotTables, a: &[u64], out: &mut [u64]) {
 }
 
 /// The `chunks` digit planes in base $`2^b`$ of the centred coefficients `f` (natural order),
-/// each in slots at `out[i * stride..]`: as `rokoko::decompose::digits_of` and `to_slots`,
-/// fused. The even and odd coefficients are split once, then each plane's digits are cut in
+/// each in slots at `out[i * stride..]`: the digits of [`crate::math::digits::Pow2`] and
+/// RoKoko's `to_slots`, fused. The even and odd coefficients are split once, then each plane's digits are cut in
 /// registers, lifted into $`[0,q)`$ and transformed. Returns the largest $`|c|`$ of the centred
 /// coefficients, `u64::MAX` if one of `f` is not below $`q`$.
 #[target_feature(enable = "avx512f,avx512ifma")]

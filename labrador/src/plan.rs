@@ -10,7 +10,6 @@
 //! the garbage of the next level has no systematic term. The verifier never repeats this
 //! choice: it checks the conditions of [`LevelParams::validate`] only.
 use super::{
-    decompose,
     level::{gaussian_bits, radix_chunk},
     params::{LevelParams, PARAMS_BYTES, Policy, Shape, lambda, projection_max},
     ring::Rq,
@@ -158,7 +157,7 @@ fn garbage_digits(ring: &Rq, garbage: &[Vec<u64>], b2: u64, t2: usize) -> (f64, 
     let mut max = 0u64;
     for poly in garbage {
         for x in poly {
-            decompose::digits(ring.center(*x), b2, &mut buf);
+            crate::math::digits::balanced(ring.center(*x), b2, &mut buf);
             for v in &buf {
                 norm += u128::from(v.unsigned_abs()) * u128::from(v.unsigned_abs());
                 max = max.max(v.unsigned_abs());

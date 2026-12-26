@@ -1,6 +1,8 @@
 //! Exact arithmetic in $`\mathbb Z_q[X]/(X^d+1)`$.
 mod constant;
 mod containers;
+#[doc(hidden)]
+pub mod digits;
 pub mod int;
 pub mod iso;
 #[doc(hidden)]

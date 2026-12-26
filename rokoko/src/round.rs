@@ -501,7 +501,7 @@ impl crate::vectorize::Vectorize for FoldDigits<'_> {
             let rn = ROWS.min(h0 - r0);
             for (j, t) in terms.iter().enumerate() {
                 for r in r0..r0 + rn {
-                    // The digits as `decompose::digits_of` cuts them, plane by plane.
+                    // The digits as `math::digits::Pow2` cuts them, plane by plane.
                     let src: &[u64; D] = poly[(j * h0 + r) * D..][..D]
                         .try_into()
                         .expect("an element");

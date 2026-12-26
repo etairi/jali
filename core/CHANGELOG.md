@@ -6,6 +6,9 @@
 
 - `estimate::msis_delta`, the closed-form Module-SIS root Hermite factor, which `jali-lnp`'s
   parameter check and `jali-labrador`'s policy each computed on their own. Internal, hidden API.
+- `math::digits`, the balanced digits that `jali-labrador` and `jali-rokoko` cut each on their
+  own: one definition, with LaBRADOR's routine for any base and RoKoko's offset form for powers
+  of two, which a test checks against each other. Internal, hidden API.
 - The README has badges, a usage example that runs as a doctest, and the crate's security,
   testing and minimum Rust version.
 - The manifest inherits its edition, Rust version, license, repository, shared dependencies
