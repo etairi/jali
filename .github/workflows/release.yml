@@ -1,0 +1,134 @@
+# Publishes a release of one crate to crates.io when its tag is pushed, through crates.io's trusted
+# publishing, with no token stored in the repository: crates.io trusts this workflow of this
+# repository in the environment `crates-io`, for each of the five crates, and hands the job a
+# token that the job revokes when it ends. The tag `jali-<crate>-vX.Y.Z` publishes jali-<crate> at
+# version X.Y.Z (jali-core, jali-lnp, jali-labrador, jali-rokoko), and `jali-vX.Y.Z` the crate
+# jali, and only if the crate's Cargo.toml has that version, its CHANGELOG.md has an entry for it
+# dated the day of publication (UTC, the date crates.io shows), the commit is on `main` with CI
+# passed on it, and no version of the crate went out earlier the same day in Pacific time (one
+# release of a crate a day).
+#
+# The crates pin one another exactly (Cargo.toml, [workspace.dependencies]), and `cargo publish`
+# builds a crate against crates.io: jali-core goes first, then the proof systems that ask for its
+# new version (jali-lnp, jali-labrador, jali-rokoko), then jali, whose Cargo.toml asks for all of
+# them. Push the tags of one step only once the runs of the step before have published.
+#
+# Set up once on crates.io, by an owner of each crate, under the crate's settings, Trusted
+# Publishing: owner `etairi`, repository `jali`, workflow `release.yml`, environment `crates-io`.
+# In the repository's settings, the environment `crates-io` admits only the tags `jali-v*` and
+# `jali-*-v*`.
+#
+# CI runs on the last commit of a push only, so the tag of a release goes on the commit that CI
+# passed on. If CI has not finished on the commit when the tag arrives, the check fails: re-run
+# this workflow once CI has passed. Push at most two release tags at a time, and the next ones
+# only after both runs have finished. The concurrency group below runs one release and keeps one
+# waiting, and a newer run cancels the waiting one. GitHub also starts no run for a push of more
+# than three tags.
+name: Release
+
+on:
+  push:
+    tags: ["jali-v*", "jali-*-v*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      crate: ${{ steps.tag.outputs.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag names a crate of the workspace and the version of its Cargo.toml, which its CHANGELOG.md lists with today's date
+        id: tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^(jali(-[a-z0-9]+)?)-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::the tag $GITHUB_REF_NAME is not jali-vX.Y.Z or jali-<crate>-vX.Y.Z"
+            exit 1
+          fi
+          crate="${BASH_REMATCH[1]}"
+          version="${BASH_REMATCH[3]}"
+          package="$(cargo metadata --no-deps --format-version 1 | jq -c --arg name "$crate" '.packages[] | select(.name == $name)')"
+          if [ -z "$package" ]; then
+            echo "::error::the workspace has no crate $crate"
+            exit 1
+          fi
+          have="$(jq -r '.version' <<< "$package")"
+          if [ "$have" != "$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, and $crate's Cargo.toml has the version $have"
+            exit 1
+          fi
+          changelog="$(dirname "$(jq -r '.manifest_path' <<< "$package")")/CHANGELOG.md"
+          today="$(date -u +%F)"
+          if ! grep -qF -- "## [$version] - $today" "$changelog"; then
+            echo "::error::$changelog has no entry for $version dated $today"
+            exit 1
+          fi
+          echo "crate=$crate" >> "$GITHUB_OUTPUT"
+      - name: The commit is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$(git rev-parse HEAD) is not on main"
+            exit 1
+          fi
+      - name: CI passed on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&event=push&status=success" --jq '.total_count')"
+          if [ "$passed" -lt 1 ]; then
+            echo "::error::CI has not passed on $commit. Re-run this workflow once it has."
+            exit 1
+          fi
+      - name: No version of the crate went out earlier today in Pacific time
+        env:
+          CRATE: ${{ steps.tag.outputs.crate }}
+        run: |
+          status="$(curl -sS -o versions.json -w '%{http_code}' -A "jali-release-check" "https://crates.io/api/v1/crates/$CRATE/versions")"
+          if [ "$status" = 404 ]; then
+            echo "$CRATE is not on crates.io yet: its first release"
+            exit 0
+          fi
+          if [ "$status" != 200 ]; then
+            echo "::error::crates.io answered $status for $CRATE"
+            exit 1
+          fi
+          latest="$(jq -r '[.versions[].created_at] | max | sub("\\.[0-9]+"; "") | fromdateiso8601' versions.json)"
+          today="$(TZ=America/Los_Angeles date +%F)"
+          last="$(TZ=America/Los_Angeles date -d "@$latest" +%F)"
+          if [ "$last" = "$today" ]; then
+            echo "::error::a version of $CRATE went out on $last (Pacific time), one release a day"
+            exit 1
+          fi
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --locked -p "$CRATE"
+        env:
+          CRATE: ${{ needs.check.outputs.crate }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -7,6 +7,9 @@ versioning](https://semver.org); before 1.0, a minor version may break the API.
 
 ### Changed
 
+- A release of a crate is the push of its tag, `jali-vX.Y.Z` or `jali-<crate>-vX.Y.Z`, which
+  `.github/workflows/release.yml` publishes to crates.io through trusted publishing, after it has
+  checked the version, a dated CHANGELOG entry, the commit and CI (`CONTRIBUTING.md`, Releases).
 - The manifest inherits its edition, Rust version, license, repository, shared dependencies
   and lints from the workspace, and names an author.
 

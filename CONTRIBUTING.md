@@ -98,3 +98,33 @@ The Python tools under `tools/` have their own tests and regeneration checks; se
 [tools/README.md](tools/README.md). A change to the crate's parameter checks needs
 `python3 tools/params/rust_reference.py` to record Rust's decisions again, and a change to the
 tool needs `python3 tools/params/lnp_params.py regenerate`.
+
+## Releases
+
+Each crate has its own version and `CHANGELOG.md`, and a release of it is the push of its tag:
+`jali-core-vX.Y.Z`, `jali-lnp-vX.Y.Z`, `jali-labrador-vX.Y.Z` and `jali-rokoko-vX.Y.Z` for the
+base and the proof systems, `jali-vX.Y.Z` for the crate `jali`.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) publishes the crate to crates.io
+through trusted publishing, with no token in the repository, once it has checked that the
+crate's `Cargo.toml` has the version, that its `CHANGELOG.md` has the entry
+`## [X.Y.Z] - YYYY-MM-DD` dated the day of publication in UTC, that the commit is on `main` with
+CI passed on it, and that no version of the crate went out earlier that day in Pacific time.
+
+The crates pin one another exactly (`[workspace.dependencies]` in the root `Cargo.toml`), so a
+change in `jali-core` that another crate uses needs a new version of every crate on `main` before
+CI's package job passes (a crate's package builds against the others at the versions it asks for,
+and a version already on crates.io is the published one), and the release goes out in order:
+
+```sh
+git tag jali-core-vX.Y.Z && git push origin jali-core-vX.Y.Z
+# once it is on crates.io, at most two tags at a time:
+git tag jali-lnp-vX.Y.Z && git tag jali-labrador-vX.Y.Z
+git push origin jali-lnp-vX.Y.Z jali-labrador-vX.Y.Z
+git tag jali-rokoko-vX.Y.Z && git push origin jali-rokoko-vX.Y.Z
+# once the three are on crates.io:
+git tag jali-vX.Y.Z && git push origin jali-vX.Y.Z
+```
+
+Before the tags: the version and the dated `CHANGELOG.md` entry of each crate on `main`, CI and
+the slow tests passed on that commit, and the newest `side-channel-toolkit` on crates.io in the
+lock file.
