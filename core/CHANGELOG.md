@@ -14,6 +14,16 @@
 - The manifest inherits its edition, Rust version, license, repository, shared dependencies
   and lints from the workspace, and names an author.
 
+### Fixed
+
+- The scalar tails of three AVX-512 kernels, which take the last values of a slice whose length
+  is not a multiple of 8, ran in variable time: the residues of centred values modulo the IFMA
+  primes (a division and a branch on the value), and those for one and for two words (a loop of
+  subtractions and branches on the value). They now compute as the vectors do, through
+  `ct::csub` and `ct::select`, with the same outputs. No ring of the crate reaches them, since its
+  degrees are powers of two from 64 to 1024. side-channel-toolkit's `asmcheck` found them, and a
+  test checks the IFMA kernel's tail against the scalar formula.
+
 ## [0.5.0] - 2026-12-26
 
 The shared base of `jali` 0.4.4 (its modules `math`, `rand` and `codec` without the proofs'

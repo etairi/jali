@@ -379,3 +379,46 @@ fn ifma_transforms_equal_the_scalar_ones() {
         }
     }
 }
+
+/// The residues of centred values modulo the IFMA primes equal the scalar formula on every length,
+/// also those that leave fewer than eight values to the scalar tail, at edge and random values.
+#[test]
+fn ifma_centred_equals_the_scalar_formula() {
+    if !super::ifma() {
+        eprintln!("no AVX-512 IFMA here (or JALI_SCALAR set): only the scalar code runs");
+        return;
+    }
+    let mut rng = Rng(53);
+    for (p, root) in super::IFMA_PRIMES {
+        let plan = NttPlan::new(p, 64, pow_mod(root, 1024 / 64, p)).unwrap();
+        let t = super::IfmaPlan::new(plan);
+        for q in [2 * p + 1, 4 * p + 3, (1 << 62) + 135, (1 << 63) - 25] {
+            let (half, q_mod_p) = (q / 2, q % p);
+            for len in [0usize, 1, 7, 8, 9, 13, 64, 67] {
+                let values: Vec<u64> = (0..len)
+                    .map(|i| match i % 5 {
+                        0 => 0,
+                        1 => q - 1,
+                        2 => half,
+                        3 => half + 1,
+                        _ => rng.next() % q,
+                    })
+                    .collect();
+                let mut out = vec![0; len];
+                super::ifma_centred(&t, &values, half, q_mod_p, &mut out);
+                let expect: Vec<u64> = values
+                    .iter()
+                    .map(|&v| {
+                        let r = v % p;
+                        if v > half {
+                            crate::math::ntt::sub_mod(r, q_mod_p, p)
+                        } else {
+                            r
+                        }
+                    })
+                    .collect();
+                assert_eq!(out, expect, "ifma_centred p {p} q {q} len {len}");
+            }
+        }
+    }
+}

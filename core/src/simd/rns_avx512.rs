@@ -125,15 +125,13 @@ pub(super) fn centred_wide(values: &[u128], half: u128, k: &ResidueConstants, ou
         let less = _mm512_min_epu64(d, _mm512_add_epi64(d, p));
         store(o, _mm512_mask_blend_epi64(above, r, less));
     }
+    // The last values, fewer than eight, in constant time like the lanes (no ring of the crate
+    // leaves any: its degrees are powers of two from 64 to 1024).
     for (v, o) in tail.iter().zip(ot) {
         let high = shoup_mul((*v >> 64) as u64, k.c, k.c_shoup, k.p);
         let low = shoup_mul(*v as u64, 1, k.one_shoup, k.p);
         let r = add_mod(high, low, k.p);
-        *o = if *v > half {
-            sub_mod(r, k.q_mod_p, k.p)
-        } else {
-            r
-        };
+        *o = crate::ct::select(*v > half, sub_mod(r, k.q_mod_p, k.p), r);
     }
 }
 
@@ -155,11 +153,10 @@ pub(super) fn centred_word(values: &[u64], half: u64, p: u64, q_mod_p: u64, out:
         let less = _mm512_min_epu64(d, _mm512_add_epi64(d, pv));
         store(o, _mm512_mask_blend_epi64(above, r, less));
     }
+    // The last values, fewer than eight, as the lanes compute them, in constant time like them
+    // (no ring of the crate leaves any: its degrees are powers of two from 64 to 1024).
     for (v, o) in tail.iter().zip(ot) {
-        let mut r = *v;
-        while r >= p {
-            r -= p;
-        }
-        *o = if *v > half { sub_mod(r, q_mod_p, p) } else { r };
+        let r = crate::ct::csub(crate::ct::csub(*v, 2 * p), p);
+        *o = crate::ct::select(*v > half, sub_mod(r, q_mod_p, p), r);
     }
 }

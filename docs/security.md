@@ -93,6 +93,22 @@ a vulnerability, see [SECURITY.md](../SECURITY.md).
   that no branch and no address depends on one, and the instructions that take coefficients are
   among those whose time DIT makes independent of their data (by the list in a mirror of Arm's
   description of the register, version 2026.09).
+- **Checked by asmcheck.** side-channel-toolkit's static checker of compiled code (`asmcheck`,
+  0.2.7) reports every branch, memory address and division that depends on a secret, on every path
+  of the code. It read probes of the primitives and kernels (local, outside the repository, and
+  those of the AVX-512 kernels call them directly, on tables copied onto the stack) in an Apple
+  build (aarch64-apple-darwin) and an x86-64 build (rustc 1.101.0, 2026-12-26). It found none in the
+  selections, comparisons and modular operations of `ct` in both builds, in the moments of the
+  rejection tests, the Montgomery transforms and products of `NttPlan` and the products in 32-bit
+  lanes in the Apple build, and in the AVX-512 kernels of the IFMA inverse transform and products,
+  the small CRT, the lazy products and the residues of centred values. It found the scalar tails of
+  three of these AVX-512 kernels in variable time, a division, a loop of subtractions and branches
+  on the value, which take the last values of a slice whose length is not a multiple of 8. No ring
+  of the crate has such a length, and the tails now compute as the vectors do. The checker takes
+  every value loaded from memory away from the stack for secret, so that it could not check the
+  transforms and the CRT in 32-bit lanes, whose tables lie deeper in memory, and it reports loads of
+  the permutation constants of the AVX-512 forward and Montgomery transforms that are false. The
+  Gaussian sampler's exact path is variable time, as below.
 - **Zeroization is best effort.** Owned polynomial, transform, witness and random-state buffers
   are wiped on drop, and so are seeds, once received, and the keys derived from them, with the
   feature `zeroize` (on by default). Without it nothing is wiped by itself, and explicit calls of

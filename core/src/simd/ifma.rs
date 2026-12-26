@@ -418,13 +418,12 @@ pub(super) fn centred_large(t: &IfmaPlan, a: &[u64], half: u64, q_mod_p: u64, ou
         let above = _mm512_cmpgt_epu64_mask(v, hv);
         store(o, _mm512_mask_blend_epi64(above, r, sub_mod(r, qp, p)));
     }
+    // The last values, fewer than eight, as the lanes compute them, in constant time like them
+    // (no ring of the crate leaves any: its degrees are powers of two from 64 to 1024).
     for (x, o) in tail.iter().zip(ot) {
-        let r = x % t.p;
-        *o = if *x > half {
-            crate::math::ntt::sub_mod(r, q_mod_p, t.p)
-        } else {
-            r
-        };
+        let s = (x & MASK52) + (x >> 52) * t.r.0;
+        let r = crate::ct::csub(crate::ct::csub(s, 2 * t.p), t.p);
+        *o = crate::ct::select(*x > half, crate::math::ntt::sub_mod(r, q_mod_p, t.p), r);
     }
 }
 
