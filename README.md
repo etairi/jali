@@ -53,7 +53,7 @@ jali = { version = "0.5", features = ["serde"] }
 ```
 
 Commit to two vectors of polynomials and prove knowledge of an opening. The fixed seeds keep the
-example reproducible; applications use `commit` and `prove` with a `rand_core` 0.10
+example reproducible, and applications use `commit` and `prove` with a `rand_core` 0.10
 `CryptoRng`.
 
 ```rust

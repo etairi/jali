@@ -29,7 +29,7 @@ jali-lnp = "0.5"
 ### Quick start
 
 Commit to two vectors of polynomials and prove knowledge of an opening. The fixed seeds keep the
-example reproducible; applications use `commit` and `prove` with a `rand_core` 0.10
+example reproducible, and applications use `commit` and `prove` with a `rand_core` 0.10
 `CryptoRng`.
 
 ```rust
@@ -108,9 +108,9 @@ fn main() -> Result<(), Error> {
 
 Constraints can also be quadratic (`product_affine`), hold only for the constant coefficient
 (`const_coeff_zero`), or use a modulus of their own (`variable_in`, `constant_in`). The
-statement degree may exceed the proof degree (64 or 128); the compiler lowers it. For a
-statement of a new shape, `Statement::requirements` exports what a parameter search needs; see
-[parameter sets](#parameter-sets).
+statement degree may exceed the proof degree (64 or 128), and the compiler lowers it. For a
+statement of a new shape, `Statement::requirements` exports what a parameter search needs (see
+[parameter sets](#parameter-sets)).
 [`examples/possession.rs`](https://github.com/etairi/jali/blob/main/lnp/examples/possession.rs)
 proves a quadratic relation modulo 13, lowered from degree 128 to 64, with a committed carry and
 its own parameter set:
@@ -167,15 +167,14 @@ guarantee and status.
   absorbed as it is sent and every challenge squeezed with a fixed length. The final round uses
   the compact flavor of draft-irtf-cfrg-sigma-protocols-04. Proofs of 0.1 do not verify under
   0.2.
-- **Randomness.** `commit`, `prove` and `prove_bytes` draw a fresh seed per call from a
-  `rand_core` 0.10 `CryptoRng` (for example from `rand` 0.10); prefer them. The `_with_seed`
-  variants take a 32-byte seed that must be secret and uniformly random. A seed may be reused:
-  each call derives its keys from the seed and all of its inputs (assuming that SHAKE128 and
-  AES-256 behave as pseudorandom functions). But identical calls return identical outputs: two
-  commitments to the same values, or two proofs of the same statement, context and witness, are
-  equal and therefore linkable. Use fresh seeds wherever multi-theorem zero-knowledge is needed
-  and wherever faults can be injected (a fault that changes a challenge but not the key can
-  reveal the witness).
+- **Randomness.** `commit`, `prove` and `prove_bytes` draw a fresh seed per call from a `rand_core`
+  0.10 `CryptoRng` (for example from `rand` 0.10), and are the ones to prefer. The `_with_seed`
+  variants take a 32-byte seed that must be secret and uniformly random. A seed may be reused: each
+  call derives its keys from the seed and all of its inputs (assuming that SHAKE128 and AES-256
+  behave as pseudorandom functions). But identical calls return identical outputs: two commitments
+  to the same values, or two proofs of the same statement, context and witness, are equal and
+  therefore linkable. Use fresh seeds wherever multi-theorem zero-knowledge is needed and wherever
+  faults can be injected (a fault that changes a challenge but not the key can reveal the witness).
 - **Context binding.** Every proof takes an application `context: &[u8]` and verifies only under
   the same bytes.
 - **Parameters.** The shipped parameter sets meet a root-Hermite-factor criterion
@@ -229,8 +228,8 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
   and power-of-two degrees 64 ≤ *d*′ ≤ 1024. Each constraint may have its own modulus.
 - **Proof rings**: degree 64 or 128, with a modulus *q* < 2<sup>256</sup> of one or two prime
   factors ≡ 5 (mod 8). Binary, exact-norm and range proofs need a single prime. Factors below
-  2<sup>64</sup> are proven prime (deterministic Miller–Rabin); larger factors pass the Baillie–PSW
-  probable-prime test, which is not a proof of primality.
+  2<sup>64</sup> are proven prime (deterministic Miller–Rabin), and larger factors pass the
+  Baillie–PSW probable-prime test, which is not a proof of primality.
 - **Norms**: exact squared Euclidean (`Norm::L2Squared`), also two-sided
   (`Norm::L2SquaredRange`, min ≤ ‖**s**‖<sup>2</sup> ≤ max, for example **s** ≠ **0** with
   `min = 1`), binary, exact ℓ<sub>∞</sub> through bits (`Norm::LinfExact`), approximate
@@ -252,7 +251,7 @@ notes](https://github.com/etairi/jali/blob/main/docs/security.md).
 
 The first three were derived by the parameter tool for the worst case over public data, so they
 compile every instance of their shape. Their hardness criterion is *δ* ≤ 1.0044 for MLWE
-and MSIS, about 101 bits under core-SVP; the [parameter
+and MSIS, about 101 bits under core-SVP, and the [parameter
 notes](https://github.com/etairi/jali/blob/main/docs/parameters.md) give the estimates and
 lattice-estimator cross-checks. Every field of a proof has a fixed width, so every proof of a
 set has the size in the table (`CheckedParams::estimated_proof_bytes`).
@@ -270,7 +269,7 @@ package.
 Indicative timings of version 0.1 from one benchmark session on an Apple M4 (4 performance and 6
 efficiency cores, 16 GiB), macOS 27.0.1, rustc 1.99.0, default release profile. Each figure is the
 median wall-clock time of one call over seeds 1 to 3 and five rounds (15 proofs and 45 verifications
-per row); `parallel` ran on two threads (`RAYON_NUM_THREADS=2`). The machine carried other load
+per row), and `parallel` ran on two threads (`RAYON_NUM_THREADS=2`). The machine carried other load
 (median one-minute load average 5.15), and the number of rejection-sampling restarts varies with the
 seed and the statement, so single proofs can take much longer or shorter than the median.
 `cargo bench -p jali-lnp --bench protocols` times the opening proof and the other protocols on
@@ -286,7 +285,7 @@ possession` times one proof of the example.
 | `lnp/examples/possession.rs` | 292 ms | 190 ms | 57.4 ms |
 
 Verification of the compiled statements includes decoding the proof and expanding the public
-matrices; that of the opening proof includes decoding only.
+matrices, and that of the opening proof includes decoding only.
 
 Version 0.2, with the transcript of draft-irtf-cfrg-fiat-shamir-04, needs fewer instructions
 than version 0.1: over seeds 1 to 100 of the Kyber-1024 shape (rustc 1.100.0, one thread, retired
