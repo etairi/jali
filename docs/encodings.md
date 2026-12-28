@@ -198,6 +198,24 @@ supply the context itself when verifying. A proof carries no copy of its context
 - The prover's keys bind the transcript through 32 bytes squeezed from a copy of the sponge
   after the label `JALI-V02-PROVER-KEY-BINDING`, which leaves the transcript unchanged
   (`Transcript::binding`). The drafts do not specify how a prover derives its randomness.
+- RoKoko's proofs of constraint systems absorb a digest of the system in place of the system:
+  32 bytes squeezed from a transcript of its own tag (`JALI-V02-ROKOKO-CCS-STATEMENT-C1-SHAKE128`)
+  after the system's canonical encoding (`rokoko.md`). FS draft §5.2 asks that prover and
+  verifier absorb the encoded instance, and §3.1 that every encoding have an efficiently
+  computable left inverse, which a digest does not have: the absorbed bytes determine the system
+  only up to collisions of SHAKE128 with 32 bytes of output. A system is hashed once, however
+  many proofs of it are made or checked.
+- LaBRADOR's projection matrices and amortization challenges, and RoKoko's projection matrices,
+  folding challenges and batching challenges, are expanded by AES-256 in counter mode from
+  32-byte seeds squeezed from the sponge, instead of being decoded from squeezed bytes of their
+  own length. FS draft §3.2 asks a decoding to give, on uniform bytes, an output statistically
+  close to uniform over the verifier message type. A function of 32 bytes takes at most
+  $`2^{256}`$ values, far fewer than a projection matrix has. The seeds are public, so the
+  pseudorandomness of AES, which holds against someone who does not know the key, is not the
+  property that soundness needs either: each message must behave as a random-oracle output of
+  the transcript, which follows if AES-256 under a public random key is treated as an ideal
+  cipher, a heuristic. The other verifier messages of both systems are decoded with
+  `DecodeUint`, and LNP22 squeezes its projection matrices directly.
 
 ## Parameters in the transcript
 

@@ -130,27 +130,26 @@ impl Constraint {
     /// coefficients as `LE64`. A constant-term constraint has one constant coefficient. A term
     /// of a public matrix is encoded by the coefficients that it stands for, as
     /// [`Constraint::linear`] with them would be.
-    fn encode(&self, ring: &Rq, out: &mut Vec<u8>, full: bool) {
-        let le32 = |out: &mut Vec<u8>, x: usize| out.extend_from_slice(&(x as u32).to_le_bytes());
+    fn encode(&self, ring: &Rq, out: &mut Vec<u8>, full: bool) -> Result<(), Error> {
         let coeffs = |out: &mut Vec<u8>, p: &[u64]| {
             for x in p {
                 out.extend_from_slice(&x.to_le_bytes());
             }
         };
-        le32(out, self.quadratic.len());
+        le32(out, self.quadratic.len())?;
         for (i, j, a) in &self.quadratic {
-            le32(out, *i);
-            le32(out, *j);
+            le32(out, *i)?;
+            le32(out, *j)?;
             coeffs(out, a);
         }
-        le32(out, self.linear.len());
+        le32(out, self.linear.len())?;
         let d = ring.degree();
         for term in &self.linear {
-            le32(out, term.vector);
-            le32(out, term.offset);
+            le32(out, term.vector)?;
+            le32(out, term.offset)?;
             match &term.phi {
                 Phi::Dense(phi) => {
-                    le32(out, phi.len());
+                    le32(out, phi.len())?;
                     coeffs(out, phi);
                 }
                 Phi::Row {
@@ -159,7 +158,7 @@ impl Constraint {
                     columns,
                     scale,
                 } => {
-                    le32(out, columns.len() * d);
+                    le32(out, columns.len() * d)?;
                     let mut scaled = vec![0u64; d];
                     for col in columns.clone() {
                         let poly = matrix.poly(*row, col);
@@ -179,7 +178,16 @@ impl Constraint {
         } else {
             coeffs(out, &self.constant[..1]);
         }
+        Ok(())
     }
+}
+
+/// `x` as `LE32` into `out`, or [`Error::Dimension`] from $`2^{32}`$ on: the counts, indices
+/// and lengths of a statement's encoding, which no statement that fits in memory reaches.
+fn le32(out: &mut Vec<u8>, x: usize) -> Result<(), Error> {
+    let x = u32::try_from(x).map_err(|_| Error::Dimension)?;
+    out.extend_from_slice(&x.to_le_bytes());
+    Ok(())
 }
 
 /// A term $`\langle\varphi,s_i[o..o+\ell]\rangle`$ of a constraint.
@@ -401,13 +409,13 @@ impl Statement {
         let mut out = Vec::new();
         out.extend_from_slice(&self.ring.modulus().to_le_bytes());
         for x in [self.ring.degree(), self.r, self.n] {
-            out.extend_from_slice(&(x as u32).to_le_bytes());
+            le32(&mut out, x)?;
         }
         out.extend_from_slice(&self.norm_sq.to_le_bytes());
         for (family, full) in [(&self.full, true), (&self.constant_term, false)] {
-            out.extend_from_slice(&(family.len() as u32).to_le_bytes());
+            le32(&mut out, family.len())?;
             for c in family {
-                c.encode(&self.ring, &mut out, full);
+                c.encode(&self.ring, &mut out, full)?;
                 if out.len() >= 1 << 16 {
                     transcript.absorb(&out);
                     out.clear();
@@ -891,5 +899,25 @@ impl Statement {
     }
     pub(crate) fn constant_term_mut(&mut self) -> &mut Vec<Constraint> {
         &mut self.constant_term
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The encoding's counts take 32 bits: the largest is written as it is, and the next is
+    /// refused instead of being written modulo $`2^{32}`$.
+    #[test]
+    fn counts_beyond_32_bits_are_refused() {
+        let mut out = Vec::new();
+        le32(&mut out, 0).unwrap();
+        le32(&mut out, u32::MAX as usize).unwrap();
+        assert_eq!(out, [0, 0, 0, 0, 255, 255, 255, 255]);
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert!(matches!(le32(&mut out, 1 << 32), Err(Error::Dimension)));
+            assert_eq!(out.len(), 8);
+        }
     }
 }

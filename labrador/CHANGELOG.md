@@ -47,8 +47,16 @@ same errors.
 
 ### Fixed
 
+- The statement's encoding in the transcript writes its counts, indices and lengths in 32 bits
+  after a check, and a statement that would need more is refused with `Error::Dimension`,
+  instead of having them written modulo $`2^{32}`$, where the encoding would no longer parse
+  uniquely. Only a statement with a count, an index or a length of at least $`2^{32}`$ is
+  affected, and no proof changes.
 - Docs: the departures from the paper said that the paper's formula gives 4 lifted polynomials
   for $`q=2^{32}-99`$. It gives 5, as Jali does. 4 comes from rounding $`\log q`$ up to 32.
+- Docs: `encodings.md` lists, among the places where the drafts are not followed literally, the
+  projection matrices and amortization challenges that AES-256 in counter mode expands from
+  squeezed seeds, and the heuristic that they rest on.
 
 ## [0.5.1] - 2026-12-27
 

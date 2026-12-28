@@ -222,8 +222,10 @@ each padded with zeros to a byte, which the verifier checks. A commitment's enco
   the conjugate opening of a round coincides with the opening and is not sent (the reference sends
   both).
 - The norm check enters the sumcheck with weight 1, as $`A+\sigma(\hat w)`$.
-- Public randomness (keys, projections, batching challenges) comes from AES-256 streams keyed by
-  transcript squeezes, field elements and challenges by rejection from them (no bias modulo $`q`$).
+- Public randomness comes from AES-256 streams: the keys from the public-parameter seed, the
+  projections and the folding and batching challenges from 32-byte transcript squeezes
+  (`encodings.md`, where the drafts are not followed literally), field elements and challenges by
+  rejection from them (no bias modulo $`q`$).
 - The operator norm of a challenge is computed in `f64` from a table rounded once, with a fixed
   order of additions, so every platform accepts the same challenges.
 - Proofs are 0.07 % to 0.4 % larger than the reference's (encodings above).

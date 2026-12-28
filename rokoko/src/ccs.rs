@@ -243,12 +243,16 @@ impl Ccs {
 
     /// Add the matrix of `entries` (row, column, value), in any order, and return its index.
     /// Zero values are dropped, and each entry takes 16 bytes. Fails with [`Error::Index`] for an
-    /// entry outside the matrix, with [`Error::Encoding`] for a value that is not a residue, and
-    /// with [`Error::Parameter`] for two entries at one place.
+    /// entry outside the matrix, with [`Error::Encoding`] for a value that is not a residue, with
+    /// [`Error::Parameter`] for two entries at one place, and with [`Error::Dimension`] once the
+    /// system has $`2^{32}-1`$ matrices, the most that its digest's `LE32` count can hold.
     pub fn add_matrix(
         &mut self,
         entries: impl IntoIterator<Item = (usize, usize, u64)>,
     ) -> Result<usize, Error> {
+        if self.matrices.len() >= u32::MAX as usize {
+            return Err(Error::Dimension);
+        }
         let columns = self.columns();
         let entries = entries.into_iter();
         let mut m = Vec::with_capacity(entries.size_hint().0);
@@ -277,9 +281,13 @@ impl Ccs {
 
     /// Add the term $`c\bigcirc_{j\in S}M_jz`$ for the multiset `matrices` of indices. Fails
     /// with [`Error::Index`] for an index of no matrix, with [`Error::Encoding`] for a
-    /// coefficient that is not a residue, and with [`Error::Parameter`] for no matrix or more
-    /// than [`MAX_CCS_DEGREE`].
+    /// coefficient that is not a residue, with [`Error::Parameter`] for no matrix or more than
+    /// [`MAX_CCS_DEGREE`], and with [`Error::Dimension`] once the system has $`2^{32}-1`$ terms,
+    /// the most that its digest's `LE32` count can hold.
     pub fn add_term(&mut self, coefficient: u64, matrices: &[usize]) -> Result<(), Error> {
+        if self.terms.len() >= u32::MAX as usize {
+            return Err(Error::Dimension);
+        }
         if matrices.is_empty() || matrices.len() > MAX_CCS_DEGREE {
             return Err(Error::Parameter("the matrices of a term"));
         }
@@ -393,7 +401,14 @@ impl Ccs {
         *self.digest.get_or_init(|| {
             let mut t =
                 Transcript::new(Protocol::RokokoCcsStatement, b"").expect("an empty context");
-            let le32 = |x: usize| (x as u32).to_le_bytes();
+            // Every count and index fits: the dimensions are at most 2^30 (`new`), the numbers
+            // of matrices and terms below 2^32 (`add_matrix`, `add_term`), so the encoding
+            // parses uniquely.
+            let le32 = |x: usize| {
+                u32::try_from(x)
+                    .expect("bounded when the system was built")
+                    .to_le_bytes()
+            };
             for x in [self.rows, self.inputs, self.witness, self.matrices.len()] {
                 t.absorb(&le32(x));
             }
