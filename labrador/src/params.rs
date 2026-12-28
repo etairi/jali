@@ -52,13 +52,29 @@ pub(crate) fn delta_0(b: u32) -> f64 {
     (b / (2.0 * PI * E) * (PI * b).powf(1.0 / b)).powf(1.0 / (2.0 * (b - 1.0)))
 }
 
+/// The block sizes whose $`\delta_0`$ [`block_size`] reads from a table, computed once.
+const TABLE_TOP: u32 = 1 << 13;
+
+/// [`delta_0`] of `b`, from a table for $`50\le b\le2^{13}`$: the same values, without two
+/// powers per call in the planner's searches, which test the hardness of every candidate rank
+/// of every candidate base.
+fn delta_0_of(b: u32) -> f64 {
+    static TABLE: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    if (MIN_BLOCK..=TABLE_TOP).contains(&b) {
+        TABLE.get_or_init(|| (MIN_BLOCK..=TABLE_TOP).map(delta_0).collect())
+            [(b - MIN_BLOCK) as usize]
+    } else {
+        delta_0(b)
+    }
+}
+
 /// The smallest block size $`b\ge50`$ with $`\delta_0(b)\le\delta`$, `u32::MAX` above $`2^{20}`$.
 pub(crate) fn block_size(delta: f64) -> u32 {
-    if delta_0(MIN_BLOCK) <= delta {
+    if delta_0_of(MIN_BLOCK) <= delta {
         return MIN_BLOCK;
     }
     let (mut lo, mut hi) = (MIN_BLOCK, 2 * MIN_BLOCK);
-    while delta_0(hi) > delta {
+    while delta_0_of(hi) > delta {
         lo = hi;
         hi *= 2;
         if hi > 1 << 20 {
@@ -68,7 +84,7 @@ pub(crate) fn block_size(delta: f64) -> u32 {
     // delta_0(lo) > delta >= delta_0(hi)
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2;
-        if delta_0(mid) <= delta {
+        if delta_0_of(mid) <= delta {
             hi = mid;
         } else {
             lo = mid;

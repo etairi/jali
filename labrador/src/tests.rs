@@ -175,6 +175,219 @@ fn the_prover_refuses_a_witness_that_does_not_satisfy_the_statement() {
     );
 }
 
+/// The first level checks the constraints while it aggregates them: a statement that the
+/// witness fails in a full constraint, in a constant-term constraint, or in either together
+/// with an error that comes earlier in the proof, still makes the prover report the witness.
+#[test]
+fn the_prover_reports_an_unsatisfied_constraint_whatever_else_fails() {
+    let mut rng = TestRng::new(13);
+    let (statement, witness) = instance(&mut rng, 2, 4, 3, 2, 2);
+    let policy = Policy::default();
+    assert!(prove(&statement, &witness, &[0u8; 32], b"", &policy).is_ok());
+    let mut full = statement.clone();
+    full.full_mut()[1].constant_mut()[5] ^= 1;
+    let mut constant_term = statement.clone();
+    constant_term.constant_term_mut()[1].constant_mut()[0] ^= 1;
+    let weak = Policy {
+        min_block_size: 345,
+    };
+    for other in [&full, &constant_term] {
+        assert_eq!(other.check(&witness), Err(Error::Witness));
+        assert_eq!(
+            prove(other, &witness, &[0u8; 32], b"", &policy).err(),
+            Some(Error::Witness)
+        );
+        assert_eq!(
+            prove(other, &witness, &[0u8; 32], b"", &weak).err(),
+            Some(Error::Witness)
+        );
+    }
+    // A witness that satisfies the statement keeps the error of the policy.
+    assert_eq!(
+        prove(&statement, &witness, &[0u8; 32], b"", &weak).err(),
+        Some(Error::Parameter("LaBRADOR hardness policy"))
+    );
+}
+
+/// A statement whose linear terms are rows of a public matrix, several scales, column ranges and
+/// both families among them, against its twin with the same coefficients given as dense
+/// polynomials: both hold, their proofs are the same bytes and each verifies against the other.
+#[test]
+fn matrix_rows_give_the_proofs_of_their_coefficients() {
+    let mut rng = TestRng::new(31);
+    let ring = Rq::new(Q, 64).unwrap();
+    let (d, r, n) = (64, 3, 16);
+    let vectors: Vec<Vec<i64>> = (0..r)
+        .map(|_| (0..n * d).map(|_| rng.small(3)).collect())
+        .collect();
+    let witness = Witness::new(&ring, vectors);
+    let norm: u128 = witness.vectors.iter().map(|v| ring.norm_sq(v)).sum();
+    let (rows, columns) = (5, 20);
+    let coefficients: Vec<u64> = (0..rows * columns * d).map(|_| rng.below(Q)).collect();
+    let matrix = PublicMatrix::new(&ring, rows, columns, coefficients.clone()).unwrap();
+    let row_poly = |row: usize, col: usize| {
+        let at = (row * columns + col) * d;
+        coefficients[at..at + d].to_vec()
+    };
+    // (vector, offset, row, first column, length, scale) of each constraint's matrix terms.
+    type Term = (usize, usize, usize, usize, usize, u64);
+    let shapes: [&[Term]; 4] = [
+        &[(0, 2, 1, 5, 10, 1), (2, 0, 3, 0, 16, 1 << 8)],
+        &[
+            (1, 0, 0, 4, 16, 1),
+            (1, 3, 0, 1, 7, Q - 2),
+            (0, 0, 4, 19, 1, 12345),
+        ],
+        &[(2, 15, 2, 0, 1, 0)],
+        &[(0, 1, 1, 2, 15, 7), (2, 4, 3, 3, 12, 1)],
+    ];
+    let mut with_rows = Statement::new(ring.clone(), r, n, norm + 17).unwrap();
+    let mut dense = Statement::new(ring.clone(), r, n, norm + 17).unwrap();
+    for (index, terms) in shapes.iter().enumerate() {
+        let (i, j) = (index % r, (index + 1) % r);
+        let a: Vec<u64> = (0..d).map(|_| rng.below(Q)).collect();
+        let extra: Vec<u64> = (0..2 * d).map(|_| rng.below(Q)).collect();
+        let mut value = ring.poly_mul(&a, &inner(&ring, &witness.vectors[i], &witness.vectors[j]));
+        ring.add_assign(
+            &mut value,
+            &inner(&ring, &extra, &witness.vectors[j][..2 * d]),
+        );
+        let mut c_rows = Constraint::new(vec![0; d])
+            .quadratic(i, j, a.clone())
+            .linear(j, 0, extra.clone());
+        let mut c_dense = Constraint::new(vec![0; d])
+            .quadratic(i, j, a)
+            .linear(j, 0, extra);
+        for &(vector, offset, row, first, len, scale) in *terms {
+            let mut phi = Vec::with_capacity(len * d);
+            for col in first..first + len {
+                let mut p = row_poly(row, col);
+                ring.scale_assign(&mut p, scale);
+                phi.extend_from_slice(&p);
+            }
+            let s = &witness.vectors[vector][offset * d..(offset + len) * d];
+            ring.add_assign(&mut value, &inner(&ring, &phi, s));
+            c_rows = c_rows.matrix_row(vector, offset, &matrix, row, first..first + len, scale);
+            c_dense = c_dense.linear(vector, offset, phi);
+        }
+        c_rows.constant_mut().copy_from_slice(&value);
+        c_dense.constant_mut().copy_from_slice(&value);
+        if index < 3 {
+            with_rows.push(c_rows).unwrap();
+            dense.push(c_dense).unwrap();
+        } else {
+            with_rows.push_constant_term(c_rows).unwrap();
+            dense.push_constant_term(c_dense).unwrap();
+        }
+    }
+    with_rows.check(&witness).unwrap();
+    dense.check(&witness).unwrap();
+    let policy = Policy::default();
+    let from_rows = prove(&with_rows, &witness, &[4u8; 32], b"rows", &policy).unwrap();
+    let from_dense = prove(&dense, &witness, &[4u8; 32], b"rows", &policy).unwrap();
+    assert_eq!(from_rows, from_dense);
+    verify(&with_rows, &from_dense, &[4u8; 32], b"rows", &policy).unwrap();
+    verify(&dense, &from_rows, &[4u8; 32], b"rows", &policy).unwrap();
+    // Another matrix: the same witness fails the statement that refers to it.
+    let mut changed = coefficients.clone();
+    changed[(rows * columns * d) / 2] ^= 1;
+    let other = PublicMatrix::new(&ring, rows, columns, changed).unwrap();
+    let mut wrong = Statement::new(ring.clone(), r, n, norm + 17).unwrap();
+    let mut value = vec![0u64; d];
+    let s = &witness.vectors[0][..columns.min(n) * d];
+    let mut phi = Vec::new();
+    for col in 0..columns.min(n) {
+        phi.extend_from_slice(&row_poly(2, col));
+    }
+    ring.add_assign(&mut value, &inner(&ring, &phi, &s[..phi.len()]));
+    wrong
+        .push(Constraint::new(value).matrix_row(0, 0, &other, 2, 0..columns.min(n), 1))
+        .unwrap();
+    assert_eq!(wrong.check(&witness), Err(Error::Witness));
+    assert_eq!(
+        prove(&wrong, &witness, &[4u8; 32], b"rows", &policy).err(),
+        Some(Error::Witness)
+    );
+    // Terms outside the matrix, the statement or the ring are refused.
+    let refused = |c: Constraint| {
+        Statement::new(ring.clone(), r, n, norm)
+            .unwrap()
+            .push(c)
+            .err()
+    };
+    let zero = || Constraint::new(vec![0; d]);
+    assert_eq!(
+        refused(zero().matrix_row(0, 0, &matrix, rows, 0..1, 1)),
+        Some(Error::Index)
+    );
+    assert_eq!(
+        refused(zero().matrix_row(0, 0, &matrix, 0, 19..21, 1)),
+        Some(Error::Index)
+    );
+    assert_eq!(
+        refused(zero().matrix_row(0, 0, &matrix, 0, 3..3, 1)),
+        Some(Error::Index)
+    );
+    assert_eq!(
+        refused(zero().matrix_row(0, 10, &matrix, 0, 0..7, 1)),
+        Some(Error::Index)
+    );
+    assert_eq!(
+        refused(zero().matrix_row(r, 0, &matrix, 0, 0..1, 1)),
+        Some(Error::Index)
+    );
+    assert_eq!(
+        refused(zero().matrix_row(0, 0, &matrix, 0, 0..1, Q)),
+        Some(Error::Dimension)
+    );
+    let elsewhere = Rq::new(68719476493, 64).unwrap();
+    let foreign = PublicMatrix::new(&elsewhere, 1, 1, vec![0; d]).unwrap();
+    assert_eq!(
+        refused(zero().matrix_row(0, 0, &foreign, 0, 0..1, 1)),
+        Some(Error::Dimension)
+    );
+}
+
+/// Proofs and verifications through [`Prepared`] are those of [`prove`] and [`verify`] with
+/// its seed, over statements of growing and shrinking sizes that read its matrices further and
+/// less far, and a statement over another ring is refused.
+#[test]
+fn prepared_matrices_give_the_same_proofs() {
+    let mut rng = TestRng::new(32);
+    let policy = Policy::default();
+    let seed = [6u8; 32];
+    let ring = Rq::new(Q, 64).unwrap();
+    let prepared = Prepared::new(&ring, &seed);
+    for (r, n, bound) in [(2, 8, 1), (3, 64, 3), (2, 8, 1), (4, 128, 2), (3, 64, 3)] {
+        let (statement, witness) = instance(&mut rng, r, n, bound, 2, 1);
+        let plain = prove(&statement, &witness, &seed, b"prepared", &policy).unwrap();
+        let kept = prepared
+            .prove(&statement, &witness, b"prepared", &policy)
+            .unwrap();
+        assert_eq!(plain, kept, "r {r}, n {n}");
+        prepared
+            .verify(&statement, &plain, b"prepared", &policy)
+            .unwrap();
+        verify(&statement, &kept, &seed, b"prepared", &policy).unwrap();
+        let mut bytes = kept.as_bytes().to_vec();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        let changed = Proof::from_bytes(bytes).unwrap();
+        assert!(
+            prepared
+                .verify(&statement, &changed, b"prepared", &policy)
+                .is_err()
+        );
+    }
+    let (statement, witness) = instance_mod(&mut rng, 68719476493, 2, 8, 1, 1, 1);
+    assert_eq!(
+        prepared
+            .prove(&statement, &witness, b"prepared", &policy)
+            .err(),
+        Some(Error::Parameter("prepared matrices of another ring"))
+    );
+}
+
 #[test]
 fn proofs_are_deterministic() {
     let mut rng = TestRng::new(14);

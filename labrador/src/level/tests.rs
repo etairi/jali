@@ -1,5 +1,6 @@
-//! The projection's fast paths against the code they replaced: `project` (i32 lanes) against
-//! `project_wide` (i128 throughout) for small, flush-boundary and large coefficients, and the
+//! The projection's fast paths against the code they replaced: `project` (8, 16 and 32-bit
+//! lanes) against `project_wide` (i128 throughout) for small, path-boundary, flush-boundary
+//! and large coefficients, and the
 //! interleaved tables of `projection_blocks` against one table per k, each from one reader of
 //! the whole stream, also over several blocks and waves of blocks.
 use super::*;
@@ -42,8 +43,22 @@ fn lane_projections_equal_wide_ones() {
     // 2^32 - 99: centred values reach 2^31 - 50, so a lane flushes after every step there.
     for q in [65557u64, 4294967197, 281474976710597] {
         let ring = Rq::new(q, 64).unwrap();
-        // 8-bit lanes up to 127 (flushed every step there), 32-bit lanes from 128 on.
-        for bound in [1u64, 2, 126, 127, 128, 1 << 15, (q - 1) / 2] {
+        // 8-bit lanes up to 63 (flushed every second step there), 16-bit lanes up to 2047
+        // (every 16 steps there), 32-bit lanes from 2048 on.
+        for bound in [
+            1u64,
+            2,
+            63,
+            64,
+            126,
+            127,
+            128,
+            495,
+            2047,
+            2048,
+            1 << 15,
+            (q - 1) / 2,
+        ] {
             // Within one block, then over several blocks, a partial last one and two waves.
             for len in [64 * 5, 64 * 1400 + 3] {
                 let w = witness(&mut rng, q, 3, len, bound);

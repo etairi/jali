@@ -324,6 +324,52 @@ fn byte_projection_equals_the_portable_update() {
     }
 }
 
+/// The AVX-512 word kernel of LaBRADOR's projection equals the portable update in 16-bit lanes,
+/// for coefficients up to ±2047 and ±32767 in batches of up to the flush length, with columns
+/// of every entry (all +1, all −1, cancelling bits) and random ones, on lanes that start from
+/// nonzero values.
+#[test]
+fn word_projection_equals_the_portable_update() {
+    if !super::avx512bw() {
+        eprintln!("no AVX-512BW here (or JALI_SCALAR set): only the portable loops run");
+        return;
+    }
+    let mut rng = Rng(47);
+    for max in [1i16, 2, 63, 495, 2047, 32767] {
+        let flush = (32767 / max as usize).min(64);
+        for len in [0usize, 1, 3, flush] {
+            let mut columns: Vec<[u8; 64]> = vec![[0x55; 64], [0xaa; 64], [0xff; 64]];
+            columns.extend((3..len.max(3)).map(|_| core::array::from_fn(|_| rng.next() as u8)));
+            columns.truncate(len);
+            let values: Vec<i16> = (0..len)
+                .map(|i| {
+                    let m = if i % 3 == 0 {
+                        max
+                    } else {
+                        1 + (rng.next() % max as u64) as i16
+                    };
+                    if rng.next().is_multiple_of(2) { m } else { -m }
+                })
+                .collect();
+            let start: [[i16; 64]; 4] =
+                core::array::from_fn(|e| core::array::from_fn(|g| (e * 64 + g) as i16 - 128));
+            let mut got = start;
+            assert!(super::project_words(&mut got, &columns, &values));
+            let mut expect = start;
+            for (column, s) in columns.iter().zip(&values) {
+                for (e, lane) in expect.iter_mut().enumerate() {
+                    for (a, b) in lane.iter_mut().zip(column) {
+                        let entry = i16::from((b >> (2 * e)) & 1 == 1)
+                            - i16::from((b >> (2 * e + 1)) & 1 == 1);
+                        *a = a.wrapping_add(entry.wrapping_mul(*s));
+                    }
+                }
+            }
+            assert_eq!(got, expect, "max {max} len {len}");
+        }
+    }
+}
+
 /// The primes of `IFMA_PRIMES` are prime, below 2^51, congruent to 1 modulo 2048, with roots of
 /// order exactly 2048, and the IFMA transforms and products equal the scalar code of the same
 /// arithmetic at every degree from 16 to 256, on residues at 0 and p − 1 and random ones, and

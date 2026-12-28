@@ -15,7 +15,10 @@ use super::{
     ring::Rq,
     sample::ChallengeSet,
 };
-use crate::Error;
+use crate::{
+    Error,
+    vectorize::{Vectorize, vectorize},
+};
 
 /// What the prover knows of a level's witness when it chooses the level's parameters.
 pub(crate) struct Stats<'a> {
@@ -84,6 +87,125 @@ fn radix_bits(h: u128) -> f64 {
 /// The expected bits per value of the Gaussian code with its best parameter
 /// (`level::gaussian_parameter`) for a discrete Gaussian of standard deviation `sigma`.
 fn gaussian_code_bits(sigma: f64) -> f64 {
+    let sigma = sigma.max(0.1);
+    let top = (12.0 * sigma).ceil() as i128;
+    if top >= 1 << 29 {
+        return gaussian_code_bits_reference(sigma);
+    }
+    let top = top as i32;
+    // The weights of x and -x are those of the same square.
+    let half: Vec<f64> = (0..=i64::from(top))
+        .map(|x| (-((x * x) as f64) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let params = 33 - (top as u32).leading_zeros();
+    let op = CodeSums {
+        half: &half,
+        top,
+        params,
+    };
+    let (sums, total) = match params.div_ceil(CODE_LANES as u32) {
+        1 => flatten(vectorize(Groups::<1>(op))),
+        2 => flatten(vectorize(Groups::<2>(op))),
+        3 => flatten(vectorize(Groups::<3>(op))),
+        _ => flatten(vectorize(Groups::<4>(op))),
+    };
+    sums[..params as usize]
+        .iter()
+        .map(|sum| sum / total)
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The parameters $`p`$ whose sums [`CodeSums`] takes side by side, in groups.
+const CODE_LANES: usize = 8;
+
+/// For each parameter $`p`$ below `params` (at most 32), the sum over $`x`$ from $`-`$`top` to
+/// `top`, in that order from $`-0`$, of the weight of $`x`$ times `level::gaussian_bits(x, p)`:
+/// a product and a sum rounded on their own for each term, as `Iterator::sum` takes them, with
+/// the parameters in lanes instead of one after another. The bits are those of
+/// `level::gaussian_bits` for $`|x|<2^{29}`$: the quotient $`\lfloor(x+2^p)/2^{p+1}\rfloor`$
+/// of the balanced remainder, folded to a natural number, and $`p+2`$. The sum of the weights,
+/// in the same order, comes with them.
+#[derive(Clone, Copy)]
+struct CodeSums<'a> {
+    half: &'a [f64],
+    top: i32,
+    params: u32,
+}
+
+/// [`CodeSums`] with `G` groups of [`CODE_LANES`] parameters, a number known to the compiler,
+/// which keeps the sums in registers. The groups after the first hold parameters from 8 on,
+/// whose bits are constant on the blocks of 256 values of $`x`$ between multiples of 256.
+struct Groups<'a, const G: usize>(CodeSums<'a>);
+
+impl<const G: usize> Vectorize for Groups<'_, G> {
+    type Output = ([[f64; CODE_LANES]; G], f64);
+
+    #[inline(always)]
+    fn run(self) -> Self::Output {
+        let op = self.0;
+        // Lanes beyond the parameters compute those of p = 0, unread.
+        let lane = |g: usize, l: usize| {
+            let p = (g * CODE_LANES + l) as u32;
+            if p < op.params { p } else { 0 }
+        };
+        let halves: [[i32; CODE_LANES]; G] =
+            core::array::from_fn(|g| core::array::from_fn(|l| 1 << lane(g, l)));
+        let shifts: [[u32; CODE_LANES]; G] =
+            core::array::from_fn(|g| core::array::from_fn(|l| lane(g, l) + 1));
+        let bases: [[i32; CODE_LANES]; G] =
+            core::array::from_fn(|g| core::array::from_fn(|l| lane(g, l) as i32 + 2));
+        let mut sums = [[-0.0f64; CODE_LANES]; G];
+        let mut total = -0.0f64;
+        // The bits of the parameters from 8 on, which change only where x is a multiple of 256
+        // (where x + 2^p is a multiple of 2^(p+1)): taken at the first x and at each multiple.
+        let mut high = [[0.0f64; CODE_LANES]; G];
+        for x in -op.top..=op.top {
+            if x == -op.top || x & 255 == 0 {
+                for (g, high) in high.iter_mut().enumerate().skip(1) {
+                    for (l, b) in high.iter_mut().enumerate() {
+                        *b = code_bits(x, halves[g][l], shifts[g][l], bases[g][l]);
+                    }
+                }
+            }
+            let w = op.half[x.unsigned_abs() as usize];
+            total += w;
+            for (l, sum) in sums[0].iter_mut().enumerate() {
+                *sum += w * code_bits(x, halves[0][l], shifts[0][l], bases[0][l]);
+            }
+            for (sums, high) in sums.iter_mut().zip(&high).skip(1) {
+                for (sum, b) in sums.iter_mut().zip(high) {
+                    *sum += w * b;
+                }
+            }
+        }
+        (sums, total)
+    }
+}
+
+/// The bits of `level::gaussian_bits(x, p)` for $`|x|<2^{29}`$, from $`2^p`$, $`p+1`$ and
+/// $`p+2`$.
+#[inline(always)]
+fn code_bits(x: i32, half: i32, shift: u32, base: i32) -> f64 {
+    let quotient = (x + half) >> shift;
+    let n = if quotient > 0 {
+        2 * quotient - 1
+    } else {
+        -2 * quotient
+    };
+    f64::from(n + base)
+}
+
+/// The sums of [`Groups`] one after another, with the total.
+fn flatten<const G: usize>((sums, total): ([[f64; CODE_LANES]; G], f64)) -> ([f64; 32], f64) {
+    let mut flat = [0.0; 32];
+    flat[..G * CODE_LANES].copy_from_slice(sums.as_flattened());
+    (flat, total)
+}
+
+/// The expected bits of [`gaussian_code_bits`] one parameter at a time, as the planner first
+/// computed them: the reference that the tests compare it with, and the path from
+/// $`\sigma=2^{29}/12`$ on.
+fn gaussian_code_bits_reference(sigma: f64) -> f64 {
     let sigma = sigma.max(0.1);
     let top = (12.0 * sigma).ceil() as i128;
     let weights: Vec<(i128, f64)> = (-top..=top)
@@ -490,6 +612,77 @@ pub(crate) fn predict_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The planner's estimate of the Gaussian code's bits, the parameters in lanes, equals the
+    /// estimate one parameter at a time bit for bit, over standard deviations from 0.05 to about
+    /// 590, at values just around integers, and at 6000, whose 18 parameters take three groups
+    /// of lanes: its choices, and so the proofs, do not change.
+    #[test]
+    fn gaussian_code_bits_equal_their_reference() {
+        let mut sigmas: Vec<f64> = (0..240).map(|k| 0.05 * 1.04f64.powi(k)).collect();
+        sigmas.extend([
+            1.0,
+            2.0 - 1e-12,
+            2.0 + 1e-12,
+            85.33,
+            100.0,
+            333.0001,
+            6000.0,
+        ]);
+        for sigma in sigmas {
+            let (got, want) = (
+                gaussian_code_bits(sigma),
+                gaussian_code_bits_reference(sigma),
+            );
+            assert_eq!(
+                got.to_bits(),
+                want.to_bits(),
+                "sigma {sigma}: {got} against {want}"
+            );
+        }
+    }
+
+    /// Each group count of [`Groups`] gives, in every lane below `params`, the sum that one
+    /// parameter at a time gives, bit for bit: also four groups, whose parameters come with
+    /// standard deviations of more than a million, for which the reference would hold a
+    /// billion weights.
+    #[test]
+    fn code_sums_of_every_group_count_equal_scalar_sums() {
+        let (sigma, top) = (25.0f64, 300i32);
+        let half: Vec<f64> = (0..=i64::from(top))
+            .map(|x| (-((x * x) as f64) / (2.0 * sigma * sigma)).exp())
+            .collect();
+        let scalar = |p: u32| {
+            (-top..=top)
+                .map(|x| {
+                    let w = half[x.unsigned_abs() as usize];
+                    w * gaussian_bits(i128::from(x), p) as f64
+                })
+                .sum::<f64>()
+        };
+        for params in [5u32, 8, 13, 16, 21, 24, 27, 30] {
+            let op = CodeSums {
+                half: &half,
+                top,
+                params,
+            };
+            let (sums, total) = match params.div_ceil(CODE_LANES as u32) {
+                1 => flatten(Groups::<1>(op).run()),
+                2 => flatten(Groups::<2>(op).run()),
+                3 => flatten(Groups::<3>(op).run()),
+                _ => flatten(Groups::<4>(op).run()),
+            };
+            let want_total: f64 = (-top..=top).map(|x| half[x.unsigned_abs() as usize]).sum();
+            assert_eq!(total.to_bits(), want_total.to_bits(), "params {params}");
+            for p in 0..params {
+                assert_eq!(
+                    sums[p as usize].to_bits(),
+                    scalar(p).to_bits(),
+                    "params {params}, p {p}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn bases_and_digits() {

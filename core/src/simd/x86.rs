@@ -286,6 +286,21 @@ pub fn project_bytes(lanes: &mut [[i8; 64]; 4], columns: &[[u8; 64]], values: &[
     false
 }
 
+/// The columns `columns` with their coefficients `values` added into the 16-bit lanes of
+/// `level::project_words` (lane $`g`$ of `lanes[e]` is row $`4g+e`$) when the AVX-512 byte
+/// kernels run: `true` if they did.
+#[inline]
+#[doc(hidden)]
+pub fn project_words(lanes: &mut [[i16; 64]; 4], columns: &[[u8; 64]], values: &[i16]) -> bool {
+    if columns.len() == values.len() && avx512bw() {
+        // SAFETY: the processor has AVX-512F and AVX-512BW (`avx512bw`), and the kernel reads
+        // and writes only the arrays and slices it is given.
+        unsafe { bytes_avx512::project_words(lanes, columns, values) };
+        return true;
+    }
+    false
+}
+
 /// `sums[i] += x[i] * y[i]` as 128-bit integers when the AVX-512 kernels run and the lengths
 /// agree: `true` if done, `false` (and nothing changed) otherwise. The caller bounds the sums.
 #[inline]

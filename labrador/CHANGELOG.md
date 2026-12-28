@@ -1,5 +1,55 @@
 # Changelog
 
+## [Unreleased]
+
+The proofs and transcripts are those of 0.5.1: seeded proofs of 35 statements over five moduli
+from 2<sup>32</sup> to 2<sup>61</sup>, and of two statements of 8 vectors of 720 and of 3568
+polynomials modulo 2<sup>32</sup> − 99, have the same lengths and 64-bit FNV-1a digests on
+AArch64 and on x86-64 with AVX-512, and the statements that 0.5.1 refuses are refused with the
+same errors.
+
+### Added
+
+- `PublicMatrix`, a public matrix of polynomials with the transforms of its entries, computed
+  once, and `Constraint::matrix_row`, a term of scale times a range of a row of such a matrix.
+  The term is absorbed into the transcript as the coefficients it stands for, so a statement
+  built with it has the transcript and the proofs of the same statement built with
+  `Constraint::linear`, while the products take the matrix's transforms instead of transforming
+  the coefficients in every proof and verification. Statements that share public matrices, such
+  as commitment keys, also no longer need a copy of their rows.
+- `Prepared`, LaBRADOR's own public matrices for one ring and public seed kept transformed across
+  proofs and verifications: each stream is read and transformed once, as far as a proof needs
+  it. `Prepared::prove` and `Prepared::verify` give the proofs and decisions of `prove` and
+  `verify` with the same seed.
+
+### Changed
+
+- The prover checks the statement's constraints while its first level aggregates them, from
+  the same transforms of their polynomials, instead of transforming every polynomial of the
+  statement a second time for the check. A witness that fails a constraint is still refused
+  with `Error::Witness`, also when another error would come first.
+- The planner's estimate of the bits of the Gaussian code takes its parameters side by side in
+  SIMD lanes, in one pass over the values, with the same sums bit for bit, the bits of the
+  parameters from 8 on once for each block of 256 values, and the root Hermite factors of the
+  block sizes that it tests come from a table.
+- The projection of witnesses whose coefficients are at most 2047 in magnitude runs in 16-bit
+  lanes, with the AVX-512BW kernel of `jali-core` where it runs, and the 8-bit lanes take those
+  up to 63, where they are faster, instead of 127.
+- Where both run, a ring takes the 32-bit lanes of AVX2 instead of AVX-512 IFMA unless they need
+  more than 5/3 as many primes.
+- On one core of a Xeon Platinum 8581C, proving the statement of 8 vectors of 720 polynomials
+  (4.6 million coefficients in its linear terms) takes 0.289 s instead of 0.426 s, and 0.262 s
+  with the rows of its public matrices as `Constraint::matrix_row` terms and a `Prepared` that
+  earlier proofs filled. Verifying it takes 0.169 s instead of 0.185 s, and 0.152 s. With 3568
+  polynomials: 0.922 s instead of 1.210 s and 0.830 s, verifying 0.635 s instead of 0.651 s and
+  0.574 s (medians of the second and third of three proofs in one process). Absorbing the
+  statement into the transcript takes 52 ms and 270 ms of each.
+
+### Fixed
+
+- Docs: the departures from the paper said that the paper's formula gives 4 lifted polynomials
+  for $`q=2^{32}-99`$. It gives 5, as Jali does. 4 comes from rounding $`\log q`$ up to 32.
+
 ## [0.5.1] - 2026-12-27
 
 ### Changed

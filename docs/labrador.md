@@ -29,6 +29,14 @@ vectors, for $`\sigma_{-1}(X)=X^{-1}`$, constant-term constraints state integer 
 §2). The rings of degree 128 and 256 are supported by the arithmetic but have no challenge set
 yet, so proofs need degree 64.
 
+A linear term is given by the coefficients of its $`\varphi`$ (`Constraint::linear`) or as a
+scale times a range of a row of a `PublicMatrix` (`Constraint::matrix_row`), a matrix of
+polynomials that keeps the transforms of its entries, computed once. Statements that share a
+public matrix, such as a commitment key, then refer to its rows instead of copying them, and the
+products of their aggregations and checks take the kept transforms. The transcript absorbs such
+a term as the coefficients it stands for, so the statement, its transcript and its proofs are
+those of the same statement given by coefficients.
+
 ## One level
 
 `prove` runs levels of the main protocol (BS23 Fig. 2), each a proof of knowledge reduction to
@@ -83,8 +91,13 @@ at most $`q^{-d/2}`$ per attempt.
   a ring takes the first of three kinds that the processor runs: with the feature `simd` the four
   51-bit primes of `IFMA_PRIMES`, for AVX-512 IFMA, and the primes just below $`2^{31}/3`$ of
   `simd::ntt32`, for AVX2 and NEON in lanes of 32 bits, and everywhere the 62-bit primes of
-  `params::moduli::NTT_PRIMES` with the NTTs of `math::ntt` in Montgomery form. This arithmetic
-  is separate from that of the LNP22 proofs (`math::Ring`), which it does not change.
+  `params::moduli::NTT_PRIMES` with the NTTs of `math::ntt` in Montgomery form. Where both IFMA
+  and the 32-bit lanes run, it takes the lanes unless they need more than 5/3 as many primes
+  (two to a word of the transform). The rule comes from timings on one Xeon Platinum 8581C over
+  twelve moduli from $`2^{17}`$ to $`2^{61}`$, weighted by the mix of a proof (about two
+  products per transform), and a proof modulo $`2^{32}-99`$ took about 6% less time there with
+  the lanes. This
+  arithmetic is separate from that of the LNP22 proofs (`math::Ring`), which it does not change.
 - **SIMD and threads.** With the feature `simd` (on by default) the kernels are chosen at run
   time: the ring's products as above, its operations by coefficient with AVX-512F and AVX-512DQ,
   and the projection with AVX-512BW. The projection elsewhere and the column sums of the
@@ -101,7 +114,10 @@ at most $`q^{-d/2}`$ per attempt.
 - **Projection matrices** are expanded by AES-256-CTR from a 32-byte squeezed seed, 2 bits per
   entry with the centred binomial decoding of FIPS 203 for $`\eta=1`$.
 - **Public matrices** $`A`$, $`(B\mid C)`$ and $`D`$ of each level are expanded by AES-256-CTR from
-  the caller's 32-byte public seed, uniform modulo $`q`$ by rejection.
+  the caller's 32-byte public seed, uniform modulo $`q`$ by rejection. `Prepared` keeps the
+  transforms of these streams across proofs and verifications for one ring and seed: each is
+  read and transformed once, as far as a proof needs it, and continued when a later proof needs
+  more, with the proofs of `prove` and `verify`.
 
 ## Parameters
 
@@ -198,8 +214,11 @@ checked, so that each witness has one encoding, and no byte may follow.
   Orthus (ePrint 2026/398, App. C) discusses both checks.
 - $`h_{ij}`$ for $`i<j`$ is twice the paper's, so that no halving is needed.
 - The constant coefficients of $`b''^{(k)}`$ are not sent, since the verifier knows them.
-- $`\lambda`$ uses $`\lfloor\log_2q\rfloor`$, so $`q^{-\lambda}\le2^{-128}`$ holds exactly (5
-  combinations for $`q=2^{32}-99`$, where the paper's formula gives 4).
+- $`\lambda`$ uses $`\lfloor\log_2q\rfloor`$ in place of the paper's $`\log q`$, so that
+  $`q^{-\lambda}\le2^{-128}`$ holds with integer arithmetic. The count is never below the
+  paper's $`\lceil128/\log q\rceil`$ and is one more for some moduli (4 against 3 at about
+  $`2^{42.7}`$). For $`q=2^{32}-99`$ both give 5. The C reference rounds $`\log q`$ up to 32
+  and takes 4, for which $`q^{-4}=2^{-128}(1+9.2\cdot10^{-8})`$.
 - The split of $`z`$ uses divisors of $`n`$, so that no padding enters $`\langle z,z\rangle`$.
   Ranks with many divisors (powers of two) compress best.
 - The parameters are chosen by the prover, sent, and checked by the verifier.

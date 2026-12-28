@@ -2,6 +2,7 @@
 //! directly: the honest next witness satisfies each of them, and on an arbitrary witness the
 //! aggregation equals $`\sum_k\alpha_k e_k`$ of the explicit equations $`e_k`$.
 use super::*;
+use crate::sample::Matrix;
 use crate::wipe::Secret;
 use crate::{
     labrador::{
@@ -25,6 +26,7 @@ fn ctx(ring: &Arc<Rq>) -> Ctx {
         policy: Policy::default(),
         pp_seed: [5u8; 32],
         lambda: lambda(ring.modulus()),
+        matrices: None,
     }
 }
 

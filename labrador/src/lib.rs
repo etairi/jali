@@ -26,6 +26,7 @@ mod decompose;
 mod level;
 mod params;
 mod plan;
+mod prepared;
 mod recursion;
 mod ring;
 mod sample;
@@ -36,8 +37,9 @@ pub(crate) mod test_rng;
 mod tests;
 
 pub use params::Policy;
+pub use prepared::Prepared;
 pub use ring::Rq;
-pub use statement::{Constraint, MAX_WITNESS_COEFFICIENTS, Statement, Witness};
+pub use statement::{Constraint, MAX_WITNESS_COEFFICIENTS, PublicMatrix, Statement, Witness};
 
 use crate::{
     codec::MAX_PROOF_BYTES,
@@ -110,9 +112,16 @@ fn context(
     pp_seed: &[u8; 32],
     app_context: &[u8],
     policy: &Policy,
+    matrices: Option<Arc<prepared::MatrixCache>>,
 ) -> Result<(Ctx, Transcript), Error> {
     policy.check()?;
     let ring = statement.ring().clone();
+    if matrices
+        .as_ref()
+        .is_some_and(|cache| !cache.serves(&ring, pp_seed))
+    {
+        return Err(Error::Parameter("prepared matrices of another ring"));
+    }
     let (q, d) = (ring.modulus(), ring.degree());
     let set = ChallengeSet::for_degree(d)?;
     let ctx = Ctx {
@@ -122,6 +131,7 @@ fn context(
         pp_seed: *pp_seed,
         lambda: params::lambda(q),
         ring,
+        matrices,
     };
     let mut transcript = Transcript::new(Protocol::Labrador, app_context)?;
     transcript.absorb(pp_seed);
@@ -145,8 +155,49 @@ pub fn prove(
     context_bytes: &[u8],
     policy: &Policy,
 ) -> Result<Proof, Error> {
-    let derived = statement.check_derived(witness)?;
-    let (ctx, mut transcript) = context(statement, pp_seed, context_bytes, policy)?;
+    prove_with(statement, witness, pp_seed, context_bytes, policy, None)
+}
+
+/// [`prove`], reading the public matrices from `matrices` if given ([`Prepared`]).
+pub(crate) fn prove_with(
+    statement: &Statement,
+    witness: &Witness,
+    pp_seed: &[u8; 32],
+    context_bytes: &[u8],
+    policy: &Policy,
+    matrices: Option<Arc<prepared::MatrixCache>>,
+) -> Result<Proof, Error> {
+    let derived = statement.derive(witness)?;
+    // The first level checks the constraints. An error before it did, from a witness that
+    // fails them, is reported as checking them first would.
+    prove_derived(
+        statement,
+        witness,
+        pp_seed,
+        context_bytes,
+        policy,
+        derived,
+        matrices,
+    )
+    .or_else(|e| {
+        if e != Error::Witness {
+            statement.check(witness)?;
+        }
+        Err(e)
+    })
+}
+
+/// [`prove`] from what [`Statement::derive`] derived from `witness`.
+fn prove_derived(
+    statement: &Statement,
+    witness: &Witness,
+    pp_seed: &[u8; 32],
+    context_bytes: &[u8],
+    policy: &Policy,
+    derived: statement::Derived,
+    matrices: Option<Arc<prepared::MatrixCache>>,
+) -> Result<Proof, Error> {
+    let (ctx, mut transcript) = context(statement, pp_seed, context_bytes, policy, matrices)?;
     let mut out = Vec::new();
     let (mut next, mut wit) = level::prove(
         &ctx,
@@ -208,7 +259,19 @@ pub fn verify(
     context_bytes: &[u8],
     policy: &Policy,
 ) -> Result<(), Error> {
-    let (ctx, mut transcript) = context(statement, pp_seed, context_bytes, policy)?;
+    verify_with(statement, proof, pp_seed, context_bytes, policy, None)
+}
+
+/// [`verify`], reading the public matrices from `matrices` if given ([`Prepared`]).
+pub(crate) fn verify_with(
+    statement: &Statement,
+    proof: &Proof,
+    pp_seed: &[u8; 32],
+    context_bytes: &[u8],
+    policy: &Policy,
+    matrices: Option<Arc<prepared::MatrixCache>>,
+) -> Result<(), Error> {
+    let (ctx, mut transcript) = context(statement, pp_seed, context_bytes, policy, matrices)?;
     let mut input = proof.as_bytes();
     let mut next = level::verify(&ctx, statement, 0, &mut transcript, &mut input)?;
     let mut level = 1;

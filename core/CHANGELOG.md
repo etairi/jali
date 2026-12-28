@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `simd::project_words`, the AVX-512BW kernel of LaBRADOR's projection in 16-bit lanes, beside
+  the 8-bit one: masked additions whose masks are the halves of the byte masks, tested against
+  the portable update. Internal, hidden API.
+
 ## [0.5.1] - 2026-12-27
 
 ### Changed

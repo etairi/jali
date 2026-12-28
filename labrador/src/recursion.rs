@@ -23,9 +23,10 @@
 use super::{
     decompose::{decompose, powers},
     params::{Layout, LevelParams, Shape, pair_index},
+    prepared::Entries,
     ring::{HatSums, Rq, Sparse},
-    sample::{Matrix, purpose},
-    statement::{Aggregate, Relation},
+    sample::purpose,
+    statement::{Aggregate, Relation, Witnessed},
 };
 use crate::Error;
 use crate::wipe::Secret;
@@ -47,6 +48,8 @@ pub(crate) struct Next {
     /// aggregated constant.
     pub(crate) quad: Vec<(usize, usize, Vec<u64>)>,
     pub(crate) constant: Vec<u64>,
+    /// The transforms of the public matrices, kept across proofs ([`crate::Prepared`]).
+    pub(crate) matrices: Option<Arc<crate::prepared::MatrixCache>>,
 }
 
 /// The vector and polynomial position of polynomial `x` of a part split into pieces of
@@ -93,21 +96,24 @@ impl Next {
     /// column.
     fn accumulate_row(
         &self,
-        matrix: &mut Matrix,
+        entries: &mut Entries,
         weight: &[u64],
         sums: &mut HatSums,
         columns: core::ops::Range<usize>,
     ) -> Result<(), Error> {
         let ring = &self.ring;
         let w = ring.ntt(weight);
-        let mut entry = vec![0u64; ring.degree()];
-        let mut entry_hat = vec![0u64; ring.hat_len()];
         for x in columns {
-            matrix.next_poly(&mut entry)?;
-            ring.ntt_into(&entry, &mut entry_hat);
-            ring.mac(sums, x, &w, &entry_hat);
+            let entry_hat = entries.next(ring)?;
+            ring.mac(sums, x, &w, entry_hat);
         }
         Ok(())
+    }
+
+    /// The entries of the public matrix `purpose` of the level, `count` of them.
+    fn entries(&self, purpose: u32, count: usize) -> Result<Entries, Error> {
+        let cache = self.matrices.as_deref();
+        Entries::new(&self.ring, &self.pp_seed, cache, purpose, self.level, count)
     }
 }
 
@@ -134,6 +140,17 @@ impl Relation for Next {
 
     fn constant_term_values(&self, _: &[Vec<u64>], _: &[Vec<u64>]) -> Vec<Vec<u64>> {
         Vec::new()
+    }
+
+    /// The prover's next witness satisfies this relation by construction, and no level asks
+    /// for the check here: the aggregation alone.
+    fn aggregate_checking(
+        &self,
+        alpha: &[Vec<u64>],
+        gamma: &[Vec<u64>],
+        _witness: Witnessed<'_>,
+    ) -> Result<Aggregate, Error> {
+        self.aggregate(alpha, gamma)
     }
 
     fn aggregate(&self, alpha: &[Vec<u64>], gamma: &[Vec<u64>]) -> Result<Aggregate, Error> {
@@ -172,7 +189,7 @@ impl Relation for Next {
 
         // The coefficient vector of z: sum_k alpha_k A_k + alpha_h phi_z.
         let mut z_sums = ring.sums(l.n);
-        let mut a = Matrix::new(ring, &self.pp_seed, purpose::MATRIX_A, self.level);
+        let mut a = self.entries(purpose::MATRIX_A, alpha_a.len() * l.n)?;
         for row in alpha_a {
             self.accumulate_row(&mut a, row, &mut z_sums, 0..l.n)?;
         }
@@ -194,11 +211,11 @@ impl Relation for Next {
         // The coefficient vector of v: the outer commitment rows, then the terms of the
         // amortization and garbage equations.
         let mut v_sums = ring.sums(l.m);
-        let mut bc = Matrix::new(ring, &self.pp_seed, purpose::MATRIX_B, self.level);
+        let mut bc = self.entries(purpose::MATRIX_B, alpha_b.len() * l.off_h)?;
         for row in alpha_b {
             self.accumulate_row(&mut bc, row, &mut v_sums, 0..l.off_h)?;
         }
-        let mut dm = Matrix::new(ring, &self.pp_seed, purpose::MATRIX_D, self.level);
+        let mut dm = self.entries(purpose::MATRIX_D, alpha_d.len() * (l.m - l.off_h))?;
         for row in alpha_d {
             self.accumulate_row(&mut dm, row, &mut v_sums, l.off_h..l.m)?;
         }

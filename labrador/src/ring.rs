@@ -8,8 +8,10 @@
 //! [`crate::math::ntt`] everywhere, and with the feature `simd` the 51-bit primes of the AVX-512
 //! IFMA kernels and the primes below $`2^{31}/3`$ of the AVX2 and NEON kernels, where the
 //! processor has them. A ring takes the first that runs, over as few primes as let a sum hold
-//! [`MIN_CAPACITY`] products, and a sum of more is split ([`HatSums`]). This arithmetic is
-//! separate from the 256-bit arithmetic of the LNP22 proofs, which it does not change.
+//! [`MIN_CAPACITY`] products, and a sum of more is split ([`HatSums`]). Where both IFMA and the
+//! 32-bit lanes run, it takes the lanes unless they need more than 5/3 as many primes. This
+//! arithmetic is separate from the 256-bit arithmetic of the LNP22 proofs, which it does not
+//! change.
 use crate::{
     Error,
     math::moduli::NTT_PRIMES,
@@ -158,6 +160,16 @@ impl Rq {
     /// $`2^{16}<q<2^{62}`$. Then $`X^d+1`$ splits into two irreducible factors modulo $`q`$,
     /// the setting of BS23 §2.
     pub fn new(q: u64, d: usize) -> Result<Arc<Self>, Error> {
+        // Where both run, the 32-bit lanes cost less than IFMA per product unless they need more
+        // than 5/3 as many primes, two to a word: measured on an Intel Xeon Platinum 8581C for
+        // moduli from 2^17 to 2^61, in the mix of transforms, products and inverses of a proof.
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        if let Some(ifma) = Self::on(q, d, Backend::Ifma)? {
+            return Ok(match Self::on(q, d, Backend::Lanes)? {
+                Some(lanes) if 6 * lanes.hat_len() <= 5 * ifma.hat_len() => lanes,
+                _ => ifma,
+            });
+        }
         for backend in Backend::ALL {
             if let Some(ring) = Self::on(q, d, *backend)? {
                 return Ok(ring);
@@ -192,6 +204,16 @@ impl Rq {
     /// The modulus $`q`$.
     pub fn modulus(&self) -> u64 {
         self.q
+    }
+
+    /// Whether `other` has the modulus, the degree and the transform domain of this ring, so
+    /// that the transforms of one are those of the other: rings of one modulus and degree on
+    /// one backend take the same primes.
+    pub(crate) fn same_domain(&self, other: &Rq) -> bool {
+        self.q == other.q
+            && self.d == other.d
+            && self.hat_len() == other.hat_len()
+            && core::mem::discriminant(&self.domain) == core::mem::discriminant(&other.domain)
     }
 
     /// The degree $`d`$.

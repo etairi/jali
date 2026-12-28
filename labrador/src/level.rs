@@ -10,9 +10,10 @@ use super::{
     decompose::decompose,
     params::{Layout, LevelParams, PARAMS_BYTES, Policy, Shape, pair_index, projection_max},
     plan::{self, Stats, signed_width},
+    prepared::Entries,
     recursion::{Next, next_witness},
     ring::{HatSums, Rq, Sparse},
-    sample::{ChallengeSet, Matrix, PROJECTION_BLOCK, Projection, purpose},
+    sample::{ChallengeSet, PROJECTION_BLOCK, Projection, purpose},
     statement::{Aggregate, Derived, Relation},
 };
 use crate::wipe::Secret;
@@ -43,6 +44,8 @@ pub(crate) struct Ctx {
     pub(crate) policy: Policy,
     pub(crate) pp_seed: [u8; 32],
     pub(crate) lambda: usize,
+    /// The transforms of the public matrices, kept across proofs ([`crate::Prepared`]).
+    pub(crate) matrices: Option<Arc<crate::prepared::MatrixCache>>,
 }
 
 /// The byte lengths of a level's messages and the width of the projection's entries.
@@ -191,16 +194,14 @@ fn matvec(
     let ring = &ctx.ring;
     let (d, k) = (ring.degree(), ring.hat_len());
     let cols = v_hat.len() / k;
-    let mut matrix = Matrix::new(ring, &ctx.pp_seed, purpose, level);
-    let mut entry = vec![0u64; d];
-    let mut entry_hat = vec![0u64; k];
+    let cache = ctx.matrices.as_deref();
+    let mut entries = Entries::new(ring, &ctx.pp_seed, cache, purpose, level, rows * cols)?;
     let mut out = vec![0u64; rows * d];
     let mut sum = Secret::new(ring.sums(1));
     for row in 0..rows {
         for col in 0..cols {
-            matrix.next_poly(&mut entry)?;
-            ring.ntt_into(&entry, &mut entry_hat);
-            ring.mac(&mut sum, 0, &entry_hat, &v_hat[col * k..(col + 1) * k]);
+            let entry_hat = entries.next(ring)?;
+            ring.mac(&mut sum, 0, entry_hat, &v_hat[col * k..(col + 1) * k]);
         }
         ring.finish_into(&mut sum, 0, &mut out[row * d..(row + 1) * d]);
     }
@@ -224,9 +225,11 @@ fn project(
         .max()
         .unwrap_or(0);
     let flush = (max <= i32::MAX as u64).then(|| (i32::MAX as u64 / max.max(1)) as usize);
-    // Coefficients of at most 127 in magnitude (ternary witnesses, small digits) go through
-    // 8-bit lanes, added into the sums every floor(127/M) steps.
-    let byte_flush = (max <= i8::MAX as u64).then(|| (i8::MAX as u64 / max.max(1)) as usize);
+    // Coefficients of at most 63 in magnitude (ternary witnesses, small digits) go through
+    // 8-bit lanes, added into the sums every floor(127/M) steps, at least 2, and those of at
+    // most 2047 through 16-bit lanes every floor(32767/M) steps, at least 16.
+    let byte_flush = (max <= 63).then(|| (i8::MAX as u64 / max.max(1)) as usize);
+    let word_flush = (max <= 2047).then(|| (i16::MAX as u64 / max.max(1)) as usize);
     let total: usize = witness.iter().map(|v| v.len()).sum();
     let per_block = BLOCK_BUFFERS * PROJECTION_BLOCK;
     let blocks = total.div_ceil(per_block);
@@ -238,10 +241,13 @@ fn project(
             let range = block_range(block, per_block, total);
             let mut projection = Projection::at(seed, level, block * BLOCK_BUFFERS)?;
             let coefficients = coefficients(witness, range);
-            match (byte_flush, flush) {
-                (Some(flush), _) => project_bytes(ring, &mut projection, coefficients, flush),
-                (None, Some(flush)) => project_lanes(ring, &mut projection, coefficients, flush),
-                (None, None) => project_block_wide(ring, &mut projection, coefficients),
+            match (byte_flush, word_flush, flush) {
+                (Some(flush), _, _) => project_bytes(ring, &mut projection, coefficients, flush),
+                (None, Some(flush), _) => project_words(ring, &mut projection, coefficients, flush),
+                (None, None, Some(flush)) => {
+                    project_lanes(ring, &mut projection, coefficients, flush)
+                }
+                (None, None, None) => project_block_wide(ring, &mut projection, coefficients),
             }
         })?);
         for part in parts.iter() {
@@ -367,6 +373,107 @@ impl Vectorize for AddColumns<'_> {
                     let b = b >> (2 * e);
                     let plus = (b & 1).wrapping_neg() as i8;
                     let minus = ((b >> 1) & 1).wrapping_neg() as i8;
+                    *a += (*s & plus) - (*s & minus);
+                }
+            }
+        }
+    }
+}
+
+/// The columns of a batch of [`project_words`], whose sums then go into 32-bit lanes: few
+/// enough to keep in cache.
+const WORD_BATCH: usize = 64;
+
+/// The projection of `coefficients` with the columns of `projection`, for coefficients of at
+/// most 2047 in magnitude: as [`project_bytes`], in 16-bit lanes added into 32-bit lanes after
+/// every batch of at most `flush` (and [`WORD_BATCH`]) columns of nonzero coefficients, and those
+/// into `p` every `BATCHES` batches and at the end. The same integers as [`project_lanes`].
+fn project_words<'a>(
+    ring: &Rq,
+    projection: &mut Projection,
+    mut coefficients: impl Iterator<Item = &'a u64>,
+    flush: usize,
+) -> Result<[i128; 256], Error> {
+    // A batch adds at most 32767 in magnitude to a 32-bit lane.
+    const BATCHES: usize = (i32::MAX / i16::MAX as i32) as usize;
+    let flush = flush.min(WORD_BATCH);
+    let mut p = [0i128; 256];
+    let mut lanes = Secret::new([[0i16; 64]; 4]);
+    let mut wide = Secret::new([[0i32; 64]; 4]);
+    let mut columns = vec![[0u8; 64]; flush];
+    let mut values = Secret::new(vec![0i16; flush]);
+    let mut batches = 0;
+    loop {
+        let (mut count, mut more) = (0, true);
+        while count < flush {
+            let Some(x) = coefficients.next() else {
+                more = false;
+                break;
+            };
+            // Every coefficient takes its column from the stream, also a zero one, whose
+            // place the next coefficient's column then takes: no branch on the value.
+            projection.column_bytes(&mut columns[count])?;
+            let s = ring.center(*x) as i16;
+            values[count] = s;
+            count += usize::from(s != 0);
+        }
+        add_words(&mut lanes, &columns[..count], &values[..count]);
+        for (w, lane) in wide.iter_mut().zip(lanes.iter_mut()) {
+            for (t, a) in w.iter_mut().zip(lane.iter_mut()) {
+                *t += i32::from(*a);
+                *a = 0;
+            }
+        }
+        batches += 1;
+        if batches == BATCHES || !more {
+            for (e, lane) in wide.iter_mut().enumerate() {
+                for (g, a) in lane.iter_mut().enumerate() {
+                    p[4 * g + e] += i128::from(*a);
+                    *a = 0;
+                }
+            }
+            batches = 0;
+        }
+        if !more {
+            return Ok(p);
+        }
+    }
+}
+
+/// [`AddWords`], by the AVX-512 kernel of the core where it runs.
+fn add_words(lanes: &mut [[i16; 64]; 4], columns: &[[u8; 64]], values: &[i16]) {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if crate::simd::project_words(lanes, columns, values) {
+        return;
+    }
+    vectorize(AddWords {
+        lanes,
+        columns,
+        values,
+    });
+}
+
+/// The 16-bit lanes of [`project_words`] plus the products of `columns` with `values`: lane
+/// $`g`$ of `lanes[e]` is row $`4g+e`$, whose entry is bit $`2e`$ less bit $`2e+1`$ of byte $`g`$
+/// ([`DECODE`]). Shifting bit $`b`$ of a byte, widened to 16 bits, to the top and back with
+/// its sign gives the mask of $`s`$ for it.
+struct AddWords<'a> {
+    lanes: &'a mut [[i16; 64]; 4],
+    columns: &'a [[u8; 64]],
+    values: &'a [i16],
+}
+
+impl Vectorize for AddWords<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run(self) {
+        for (column, s) in self.columns.iter().zip(self.values) {
+            let words: [i16; 64] = core::array::from_fn(|g| i16::from(column[g]));
+            for (e, lane) in self.lanes.iter_mut().enumerate() {
+                for (a, w) in lane.iter_mut().zip(&words) {
+                    let plus = (w << (15 - 2 * e)) >> 15;
+                    let minus = (w << (14 - 2 * e)) >> 15;
                     *a += (*s & plus) - (*s & minus);
                 }
             }
@@ -831,8 +938,8 @@ fn evaluate_with(
 
 /// Run one level as the prover: choose its parameters, then try attempts until the next
 /// witness meets its bound. Appends the level's bytes to `out` and returns the next statement
-/// and witness. `derived` is what the statement's check already derived from `witness`, if it
-/// ran (the first level), and is computed here otherwise.
+/// and witness. `derived` is what [`Statement::derive`] derived from `witness` (the first
+/// level), whose constraints the first aggregation then checks, and is computed here otherwise.
 pub(crate) fn prove<R: Relation>(
     ctx: &Ctx,
     rel: &R,
@@ -849,6 +956,7 @@ pub(crate) fn prove<R: Relation>(
         hats,
         pairs,
         norm_sq,
+        mut unchecked,
     } = derived.unwrap_or_else(|| Derived::of(ring, witness));
     if norm_sq > shape.norm_sq {
         return Err(Error::Witness);
@@ -869,7 +977,14 @@ pub(crate) fn prove<R: Relation>(
         let mut t = transcript.clone();
         let mut bytes = Vec::new();
         if let Some(result) = attempt_level(
-            ctx, rel, witness, &hats, &pairs, level, &params, &mut t, &mut bytes,
+            ctx,
+            rel,
+            witness,
+            (&hats, &pairs, &mut unchecked),
+            level,
+            &params,
+            &mut t,
+            &mut bytes,
         )? {
             *transcript = t;
             out.extend_from_slice(&bytes);
@@ -884,8 +999,7 @@ fn attempt_level<R: Relation>(
     ctx: &Ctx,
     rel: &R,
     witness: &[Secret<Vec<u64>>],
-    hats: &[Vec<u64>],
-    pairs: &[Vec<u64>],
+    (hats, pairs, unchecked): (&[Vec<u64>], &[Vec<u64>], &mut bool),
     level: u32,
     params: &LevelParams,
     t: &mut Transcript,
@@ -905,16 +1019,21 @@ fn attempt_level<R: Relation>(
     let kappa = params.kappa;
     let mut t_vecs = Secret::new(vec![vec![0u64; kappa * d]; r]);
     {
-        let mut a = Matrix::new(ring, &ctx.pp_seed, purpose::MATRIX_A, level);
-        let mut entry = vec![0u64; d];
-        let mut entry_hat = vec![0u64; k];
+        let cache = ctx.matrices.as_deref();
+        let mut a = Entries::new(
+            ring,
+            &ctx.pp_seed,
+            cache,
+            purpose::MATRIX_A,
+            level,
+            kappa * n,
+        )?;
         let mut sums = Secret::new(ring.sums(r));
         for row in 0..kappa {
             for x in 0..n {
-                a.next_poly(&mut entry)?;
-                ring.ntt_into(&entry, &mut entry_hat);
+                let entry_hat = a.next(ring)?;
                 for (i, hat) in hats.iter().enumerate() {
-                    ring.mac(&mut sums, i, &entry_hat, &hat[x * k..(x + 1) * k]);
+                    ring.mac(&mut sums, i, entry_hat, &hat[x * k..(x + 1) * k]);
                 }
             }
             for (i, t) in t_vecs.iter_mut().enumerate() {
@@ -1024,7 +1143,13 @@ fn attempt_level<R: Relation>(
     let alpha = squeeze_polys(t, ring, rel.full_count())?;
     let beta = squeeze_polys(t, ring, ctx.lambda)?;
     let gamma = gammas(ring, &beta, &psi, l_count);
-    let mut agg = rel.aggregate(&alpha, &gamma)?;
+    // The first aggregation of the first level checks the statement's constraints too.
+    let mut agg = if *unchecked {
+        rel.aggregate_checking(&alpha, &gamma, (hats, pairs))?
+    } else {
+        rel.aggregate(&alpha, &gamma)?
+    };
+    *unchecked = false;
     let projection = Projected {
         seed: &jl_seed,
         level,
@@ -1103,6 +1228,7 @@ fn attempt_level<R: Relation>(
         u2,
         quad: agg.quad,
         constant: agg.constant,
+        matrices: ctx.matrices.clone(),
     };
     Ok(Some((next, next_wit)))
 }
@@ -1204,6 +1330,7 @@ pub(crate) fn verify<R: Relation>(
         u2,
         quad: agg.quad,
         constant: agg.constant,
+        matrices: ctx.matrices.clone(),
     })
 }
 
