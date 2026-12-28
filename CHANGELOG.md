@@ -3,6 +3,17 @@
 All notable changes to this crate are listed here. The crate follows [semantic
 versioning](https://semver.org); before 1.0, a minor version may break the API.
 
+## [0.5.2] - 2026-12-28
+
+The proofs and transcripts are those of 0.5.1.
+
+### Changed
+
+- `jali-core`, `jali-lnp`, `jali-labrador` and `jali-rokoko` 0.5.2. Through `jali::labrador`,
+  LaBRADOR proves and verifies faster with the same proofs, takes terms that refer to rows of
+  public matrices (`PublicMatrix`, `Constraint::matrix_row`), and keeps its own matrices
+  transformed across proofs (`Prepared`). The crates' CHANGELOGs give the details.
+
 ## [0.5.1] - 2026-12-27
 
 ### Changed

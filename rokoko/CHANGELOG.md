@@ -1,6 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.2] - 2026-12-28
+
+The proofs and transcripts are those of 0.5.1.
+
+### Changed
+
+- `jali-core` 0.5.2.
 
 ### Fixed
 

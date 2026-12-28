@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.2] - 2026-12-28
 
 The proofs and transcripts are those of 0.5.1: seeded proofs of 35 statements over five moduli
 from 2<sup>32</sup> to 2<sup>61</sup>, and of two statements of 8 vectors of 720 and of 3568
